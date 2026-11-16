@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+# Last step of every reboot/poweroff (systemd-shutdown): same as M5's m5ioe1 driver
+# shutdown hook - all PWM outputs (backlight, key LEDs) off and the EXT 5 V rail off.
+import sys
+
+sys.path.insert(0, "/opt/czero/lib")
+try:
+    from czero import board
+    board.shutdown_outputs()
+except Exception as e:  # never block shutdown
+    print(f"czero.shutdown: {e}", file=sys.stderr)

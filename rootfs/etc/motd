@@ -1,0 +1,7 @@
+
+ czero-os on CardputerZero
+   czero            app launcher
+   czero settings   settings
+   czero-ctl        hardware from the shell
+   Sym+key: symbols  Fn+F/Z/X/C: arrows
+

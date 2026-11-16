@@ -1,0 +1,99 @@
+# VibeCardZero
+
+**czero-os** is a minimal, command-line-first OS for the **M5Stack CardputerZero** (Raspberry Pi CM0):
+stock Raspberry Pi OS Lite (Trixie, 64-bit) plus only what this hardware needs. There's no
+launcher UI at boot: you get a login prompt on the 320×170 LCD. Apps and settings are small
+Python files, so they can be read, edited, or written by a coding agent without a build step.
+
+## Why not M5's image
+
+M5's image copies about eight custom kernel modules into one fixed kernel version, then pins
+the kernel so updates don't break the display, keyboard and audio. That pin is what makes
+`apt upgrade` report held or broken packages. czero-os keeps the kernel stock:
+
+| Hardware | How czero-os drives it | Survives kernel updates |
+|---|---|---|
+| LCD (ST7789V3, SPI) | mainline `panel-mipi-dbi` + `/lib/firmware/czero-lcd.bin` | yes, in-kernel |
+| Keyboard (TCA8418) | mainline `tca8418_keypad`; Sym/Fn layers in **keyd** (`/etc/keyd/czero.conf`) | yes, in-kernel |
+| RTC (RX8130) | mainline `rtc-ds1307` | yes, in-kernel |
+| Camera (IMX219), IR rx/tx, USB OTG | stock Pi overlays | yes, in-kernel |
+| Audio (ES8389 + AW8737A amp + jack) | mainline codec and amp drivers, built by **DKMS** | yes, rebuilt automatically |
+| I/O expander M5IOE1 (backlight, key LEDs, 5 V rails, muxes) | Python over I2C (`czero.m5ioe1`) | no kernel code |
+| Fuel gauge (BQ27220) | Python over I2C (`czero.battery`), M5's cell profile | no kernel code |
+| IMU (BMI270 + BMM150) | Python over I2C (`czero.imu`), Bosch config blob | no kernel code |
+| Power switch, key LEDs, headphone jack, screen timeout | `czerod` daemon | no kernel code |
+
+## Using it
+
+| Command | What it does |
+|---|---|
+| `czero` | Opens the app launcher. It lists every `.py` file in `/opt/czero/apps` and `~/.local/share/czero/apps`. |
+| `czero settings` | Settings for display, sound, Wi-Fi/Bluetooth/SSH, ports and USB, battery, sensors, camera, IR, time and updates. |
+| `czero-ctl …` | Hardware control from the shell, e.g. `czero-ctl brightness 40`, `czero-ctl volume +5`, `czero-ctl battery`, `czero-ctl imu --watch`, `czero-ctl grove-5v on`. |
+
+**Keyboard:**
+- **Sym + key** types the blue legends. **Fn + key** types the orange ones (F1–F12, arrows on F/Z/X/C, Home/End/PgUp/PgDn, media, brightness, volume).
+- **Tap** Sym, Fn or Shift to apply it to the next key only. **Hold** it to keep it active. **Tap twice** to lock it.
+- The key LEDs show which layer is active.
+- In the TUIs, **f/x** (or j/k) move up/down and **z/c** (or h/l) move left/right, so you rarely need Fn.
+
+**Writing an app:** create `~/.local/share/czero/apps/hello.py`:
+
+```python
+"""Says hello."""
+TITLE = "Hello"
+from czero import tui, board
+tui.run(lambda ui: ui.menu("Hello", [
+    tui.Slider("Brightness", board.get_brightness, board.set_brightness, 1, 100, 5),
+    tui.Action("Wave", lambda: ui.message("Hi", "Hello from the Cardputer!")),
+]))
+```
+
+## Building the image
+
+You need a Debian/Ubuntu host. WSL with Debian works.
+
+1. Install the build tools:
+
+   ```bash
+   sudo apt install qemu-user-static binfmt-support parted dosfstools e2fsprogs fdisk xz-utils device-tree-compiler python3 curl rsync
+   ```
+
+2. Build the image:
+
+   ```bash
+   sudo build/build-image.sh
+   ```
+
+   The script:
+   - downloads the official Pi OS Lite image (cached, checksum-verified);
+   - upgrades it and installs keyd, DKMS and friends;
+   - compiles the overlays and the audio driver;
+   - writes `out/czero-os-<date>.img.xz`.
+
+   Optional: copy `build/config.env.example` to `build/config.env` to preset the hostname, Wi-Fi country or time zone.
+
+3. Flash the image with Raspberry Pi Imager → *Use custom*. On first boot a setup wizard on the LCD asks for a username, password, Wi-Fi and time zone.
+
+## Layout
+
+```
+hw/overlays/      device-tree overlays (czero.dts core, czero-audio.dts)
+hw/display/       LCD init sequence (text) -> panel-mipi-dbi firmware
+hw/dkms/          ES8389 codec + speaker amp, mainline sources built by DKMS
+hw/firmware/      Bosch BMI270 config blob (BSD-3-Clause)
+hw/boot/          config.txt additions
+rootfs/           files copied into the image as-is
+  opt/czero/lib/czero/   Python package: board, m5ioe1, battery, imu, audio, console, tui
+  opt/czero/apps/        settings.py, firstboot.py (+ your apps)
+  usr/local/bin/         czero (launcher), czero-ctl
+  usr/local/sbin/czerod  hardware daemon
+build/            image build scripts
+tools/            mkpanelfw.py, fetch-bmi270-config.py
+```
+
+## Credits
+
+Hardware details come from M5Stack's GPL BSP
+([m5stack-linux-dtoverlays](https://github.com/m5stack/m5stack-linux-dtoverlays)) and
+the CardputerZero schematic. The keyboard legends come from M5's keymap and product photos.

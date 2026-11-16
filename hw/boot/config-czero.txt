@@ -1,0 +1,13 @@
+
+# ---- czero-os: CardputerZero hardware ----
+[all]
+enable_uart=1
+# USB role follows the side switch: host (hub, USB-A, Ethernet) or device (gadget)
+dtoverlay=dwc2,dr_mode=otg
+dtoverlay=imx219
+dtoverlay=gpio-ir,gpio_pin=13,gpio_pull=up
+dtoverlay=gpio-ir-tx,gpio_pin=12
+# display, keyboard, RTC
+dtoverlay=czero
+# ES8389 codec, speaker amp, headphone jack
+dtoverlay=czero-audio

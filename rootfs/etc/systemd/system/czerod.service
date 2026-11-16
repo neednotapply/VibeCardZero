@@ -1,0 +1,13 @@
+[Unit]
+Description=CardputerZero hardware daemon (key LEDs, power switch, battery, headphone jack)
+After=czero-early.service keyd.service sound.target
+Wants=czero-early.service keyd.service
+
+[Service]
+ExecStart=/usr/local/sbin/czerod
+Restart=always
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,290 @@
+#!/usr/bin/python3
+"""czerod — CardputerZero hardware daemon (runs as root, czerod.service).
+
+  * key LEDs      follow keyd layers (shift / fn / sym) via `keyd listen`
+  * power switch  GPIO6 falling = switched off -> sync, read-only remount, power off
+  * battery       gauge profile check at start, status every 30 s, low-battery shutdown
+  * headphones    route the mic to headset/onboard when the jack changes
+  * rtc           write the RTC after NTP has synchronised the clock
+Status for UIs goes to /run/czero/status.json (czero.status.read()).
+"""
+import os
+import re
+import select
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, "/opt/czero/lib")
+
+from czero import board, status  # noqa: E402
+
+LOG_LOCK = threading.Lock()
+STATE = {"battery": None, "layers": [], "headphones": None}
+STATE_LOCK = threading.Lock()
+
+
+def log(msg):
+    with LOG_LOCK:
+        print(msg, flush=True)
+
+
+def publish(**changes):
+    with STATE_LOCK:
+        STATE.update(changes)
+        snapshot = dict(STATE)
+    try:
+        status.write(snapshot)
+    except OSError as e:
+        log(f"status write failed: {e}")
+
+
+def forever(name, fn, delay=5):
+    """Run fn in a thread, restarting it if it dies."""
+    def runner():
+        while True:
+            try:
+                fn()
+            except Exception as e:  # keep the daemon alive no matter what
+                log(f"[{name}] {type(e).__name__}: {e}")
+            time.sleep(delay)
+    t = threading.Thread(target=runner, name=name, daemon=True)
+    t.start()
+    return t
+
+
+# key LEDs ---------------------------------------------------------------------
+LED_FOR_LAYER = {"shift": "shift", "fn": "fn", "sym": "sym"}
+
+
+def key_leds():
+    active = set()
+    proc = subprocess.Popen(["keyd", "listen"], stdout=subprocess.PIPE, text=True)
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if len(line) < 2 or line[0] not in "+-":
+                continue
+            layer = line[1:]
+            if layer not in LED_FOR_LAYER:
+                continue
+            if line[0] == "+":
+                active.add(layer)
+            else:
+                active.discard(layer)
+            try:
+                board.set_key_led(LED_FOR_LAYER[layer], "on" if layer in active else "off")
+            except OSError as e:
+                log(f"[leds] {e}")
+            publish(layers=sorted(active))
+    finally:
+        proc.kill()
+
+
+# power switch -------------------------------------------------------------------
+def power_switch():
+    proc = subprocess.Popen(
+        ["gpiomon", "-c", "gpiochip0", "-e", "falling", "-p", "100ms", "6"],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        for line in proc.stdout:
+            if "falling" not in line:
+                continue
+            if time.monotonic() < 15:          # ignore anything during early boot
+                continue
+            time.sleep(0.5)                    # M5 debounces 500 ms before acting
+            if board.power_switch_on():
+                log("[power] switch bounce ignored")
+                continue
+            power_off_now()
+    finally:
+        proc.kill()
+
+
+def power_off_now():
+    log("[power] switch off: syncing, remounting read-only, powering off")
+    try:
+        board.set_brightness(0, persist=False)
+    except OSError:
+        pass
+    os.sync()
+    try:
+        with open("/proc/sysrq-trigger", "w") as f:
+            f.write("s")
+        with open("/proc/sysrq-trigger", "w") as f:
+            f.write("u")
+    except OSError as e:
+        log(f"[power] sysrq failed: {e}")
+    subprocess.run(["systemctl", "poweroff"], check=False)
+
+
+# battery --------------------------------------------------------------------------
+def configure_gauge():
+    from czero.battery import Battery
+    try:
+        with Battery() as b:
+            b.configure(log=lambda m: log(f"[battery] {m}"))
+    except (OSError, IOError) as e:
+        log(f"[battery] gauge profile not applied: {e}")
+
+
+def battery():
+    from czero.battery import Battery
+    configure_gauge()
+    last_rtc = 0
+    last_config = time.monotonic()
+    while True:
+        if time.monotonic() - last_config > 6 * 3600:   # gauge reverts if the cell was cut
+            last_config = time.monotonic()
+            configure_gauge()
+        try:
+            with Battery() as b:
+                info = b.read()
+            publish(battery=info)
+            if info["status"] == "discharging" and info["percent"] <= 2 and info["voltage_mv"] < 3350:
+                log("[battery] critically low, shutting down")
+                subprocess.run(["wall", "Battery critically low - shutting down"], check=False)
+                time.sleep(5)
+                subprocess.run(["systemctl", "poweroff"], check=False)
+        except OSError as e:
+            log(f"[battery] read failed: {e}")
+        if time.monotonic() - last_rtc > 1800:
+            last_rtc = time.monotonic()
+            sync_rtc()
+        time.sleep(30)
+
+
+def sync_rtc():
+    if not os.path.exists("/dev/rtc0"):
+        return
+    r = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                       capture_output=True, text=True)
+    if r.stdout.strip() == "yes":
+        subprocess.run(["hwclock", "--systohc", "--utc"], check=False)
+
+
+# headphone jack -------------------------------------------------------------------
+EV_SW, SW_HEADPHONE_INSERT = 0x05, 0x02
+EVENT = struct.Struct("llHHi")
+
+
+def find_input(pattern):
+    try:
+        text = open("/proc/bus/input/devices").read()
+    except OSError:
+        return None
+    for block in text.split("\n\n"):
+        name = re.search(r'N: Name="([^"]*)"', block)
+        handler = re.search(r"H: Handlers=.*?(event\d+)", block)
+        if name and handler and re.search(pattern, name.group(1)):
+            return "/dev/input/" + handler.group(1)
+    return None
+
+
+def headphones():
+    from czero import audio
+    dev = None
+    for _ in range(60):                       # sound card can probe after us
+        dev = find_input(r"CardputerZero.*Headphone|^Headphones$")
+        if dev and audio.available():
+            break
+        time.sleep(2)
+    if not audio.available():
+        log("[audio] no CardputerZero sound card; jack handling idle")
+        time.sleep(600)
+        return
+    audio.init(log=lambda m: log(f"[audio] {m}"))
+    present = board.headphones_present()
+    publish(headphones=present)
+    if not dev:
+        log("[audio] no jack input device found; mic routing fixed at boot state")
+        time.sleep(600)
+        return
+    with open(dev, "rb", buffering=0) as f:
+        while True:
+            select.select([f], [], [])
+            data = f.read(EVENT.size * 16)
+            for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                _, _, etype, code, value = EVENT.unpack_from(data, i)
+                if etype == EV_SW and code == SW_HEADPHONE_INSERT:
+                    present = bool(value)
+                    audio.route_mic(headset=present)
+                    publish(headphones=present)
+                    log(f"[audio] headphones {'in' if present else 'out'}")
+
+
+# screen timeout ---------------------------------------------------------------------
+EV_KEY = 0x01
+
+
+def keyboards():
+    """Event devices that report keys (keyd's virtual keyboard included)."""
+    devs = []
+    for path in sorted(os.listdir("/sys/class/input")):
+        if not path.startswith("event"):
+            continue
+        try:
+            caps = open(f"/sys/class/input/{path}/device/capabilities/key").read().split()
+        except OSError:
+            continue
+        if any(c != "0" for c in caps):
+            devs.append("/dev/input/" + path)
+    return devs
+
+
+def screen_timeout():
+    files, last_scan = {}, 0
+    last_input = time.monotonic()
+    dark = False
+    try:   # a previous czerod may have died with the screen switched off
+        if board.get_brightness() == 0:
+            board.set_brightness(board.load_state()["brightness"], persist=False)
+    except OSError as e:
+        log(f"[screen] {e}")
+    while True:
+        if time.monotonic() - last_scan > 30:
+            last_scan = time.monotonic()
+            for dev in keyboards():
+                if dev not in files:
+                    try:
+                        files[dev] = open(dev, "rb", buffering=0)
+                    except OSError:
+                        pass
+        ready, _, _ = select.select(list(files.values()), [], [], 5)
+        for f in ready:
+            try:
+                data = f.read(EVENT.size * 32)
+            except OSError:
+                data = b""
+                for k, v in list(files.items()):
+                    if v is f:
+                        v.close()
+                        del files[k]
+            if any(EVENT.unpack_from(data, i)[2] == EV_KEY
+                   for i in range(0, len(data) - EVENT.size + 1, EVENT.size)):
+                last_input = time.monotonic()
+                if dark:
+                    dark = False
+                    board.set_brightness(board.load_state()["brightness"], persist=False)
+        minutes = board.load_state().get("screen_timeout", 5) or 0
+        if not dark and minutes and time.monotonic() - last_input > minutes * 60:
+            dark = True
+            board.set_brightness(0, persist=False)
+
+
+def main():
+    log("czerod starting")
+    publish()
+    forever("leds", key_leds)
+    forever("power", power_switch)
+    forever("battery", battery, delay=30)
+    forever("audio", headphones, delay=10)
+    forever("screen", screen_timeout)
+    while True:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()

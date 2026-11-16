@@ -1,0 +1,554 @@
+"""czero.tui — a small curses toolkit for the CardputerZero console (~53x14 chars).
+
+Write an app in one file, no build step:
+
+    from czero import tui
+
+    def main(ui):
+        ui.menu("Hello", [
+            tui.Action("Say hi", lambda: ui.message("Hi", "Hello from the Cardputer!")),
+            tui.Slider("Level", get=lambda: state["v"], set=lambda v: state.update(v=v)),
+            tui.Toggle("Enabled", get=lambda: state["on"], set=lambda v: state.update(on=v)),
+        ])
+
+    state = {"v": 5, "on": True}
+    tui.run(main)
+
+Keys (the built-in keyboard has no plain arrow keys, so letters work too):
+    up      f  k  (Fn+F)        left   z  h  (Fn+Z)       select  Enter / Space
+    down    x  j  (Fn+X)        right  c  l  (Fn+C)       back    Esc / q / Backspace
+    page    Fn+L / Fn+M         filter lists with /       quick pick 1-9
+"""
+import curses
+import locale
+import os
+import subprocess
+import time
+
+os.environ.setdefault("ESCDELAY", "25")
+
+UP, DOWN, LEFT, RIGHT = "up", "down", "left", "right"
+ENTER, BACK, TAB, PGUP, PGDN, HOME, END, BKSP = (
+    "enter", "back", "tab", "pgup", "pgdn", "home", "end", "backspace")
+
+_NAV = {
+    curses.KEY_UP: UP, ord("f"): UP, ord("k"): UP,
+    curses.KEY_DOWN: DOWN, ord("x"): DOWN, ord("j"): DOWN,
+    curses.KEY_LEFT: LEFT, ord("z"): LEFT, ord("h"): LEFT,
+    curses.KEY_RIGHT: RIGHT, ord("c"): RIGHT, ord("l"): RIGHT,
+    10: ENTER, 13: ENTER, curses.KEY_ENTER: ENTER, ord(" "): ENTER,
+    27: BACK, ord("q"): BACK, curses.KEY_BACKSPACE: BACK, 127: BACK, 8: BACK,
+    9: TAB, curses.KEY_PPAGE: PGUP, curses.KEY_NPAGE: PGDN,
+    curses.KEY_HOME: HOME, curses.KEY_END: END,
+}
+_EDIT = {
+    curses.KEY_LEFT: LEFT, curses.KEY_RIGHT: RIGHT, curses.KEY_UP: UP, curses.KEY_DOWN: DOWN,
+    10: ENTER, 13: ENTER, curses.KEY_ENTER: ENTER, 27: BACK, 9: TAB,
+    curses.KEY_BACKSPACE: BKSP, 127: BKSP, 8: BKSP, curses.KEY_DC: "delete",
+    curses.KEY_HOME: HOME, curses.KEY_END: END,
+}
+
+
+# ---------------------------------------------------------------------------
+# menu items
+class Item:
+    label = ""
+
+    def value(self):
+        return ""
+
+    def activate(self, ui):
+        pass
+
+    def step(self, ui, direction):
+        pass
+
+
+def _detail(detail):
+    try:
+        return (detail() if callable(detail) else detail) or ""
+    except Exception:
+        return "?"
+
+
+class Action(Item):
+    def __init__(self, label, fn, detail=""):
+        self.label, self.fn, self.detail = label, fn, detail
+
+    def value(self):
+        return _detail(self.detail)
+
+    def activate(self, ui):
+        ui.guard(self.fn)
+
+
+class Submenu(Item):
+    """build(ui) -> list of items, re-evaluated each time the submenu opens."""
+
+    def __init__(self, label, build, title=None, detail=""):
+        self.label, self.build, self.title, self.detail = label, build, title or label, detail
+
+    def value(self):
+        return _detail(self.detail) or ">"
+
+    def activate(self, ui):
+        ui.menu(self.title, lambda: self.build(ui))
+
+
+class Info(Item):
+    def __init__(self, label, get):
+        self.label, self.get = label, get
+
+    def value(self):
+        try:
+            return str(self.get())
+        except Exception as e:
+            return f"? {e}"[:24]
+
+
+class Toggle(Item):
+    def __init__(self, label, get, set, on="on", off="off"):
+        self.label, self.get, self.set, self.on, self.off = label, get, set, on, off
+
+    def value(self):
+        try:
+            return self.on if self.get() else self.off
+        except Exception:
+            return "?"
+
+    def activate(self, ui):
+        ui.guard(lambda: self.set(not self.get()))
+
+    def step(self, ui, direction):
+        ui.guard(lambda: self.set(direction > 0))
+
+
+class Choice(Item):
+    """options: list of values or (value, text) pairs."""
+
+    def __init__(self, label, options, get, set):
+        self.label, self.get, self.set = label, get, set
+        self.options = [o if isinstance(o, tuple) else (o, str(o)) for o in options]
+
+    def _index(self):
+        try:
+            cur = self.get()
+        except Exception:
+            return 0
+        for i, (v, _) in enumerate(self.options):
+            if v == cur:
+                return i
+        return 0
+
+    def value(self):
+        try:
+            cur = self.get()
+        except Exception:
+            return "?"
+        return dict(self.options).get(cur, str(cur))
+
+    def activate(self, ui):
+        picked = ui.choose(self.label, [t for _, t in self.options], self._index())
+        if picked is not None:
+            ui.guard(lambda: self.set(self.options[picked][0]))
+
+    def step(self, ui, direction):
+        i = (self._index() + direction) % len(self.options)
+        ui.guard(lambda: self.set(self.options[i][0]))
+
+
+class Slider(Item):
+    def __init__(self, label, get, set, lo=0, hi=100, step=5, unit="%"):
+        self.label, self.get, self.set = label, get, set
+        self.lo, self.hi, self.stepsize, self.unit = lo, hi, step, unit
+
+    def value(self):
+        try:
+            v = self.get()
+        except Exception:
+            return "?"
+        width = 10
+        filled = round((v - self.lo) / max(1, self.hi - self.lo) * width)
+        return "[" + "#" * filled + "-" * (width - filled) + f"] {v}{self.unit}"
+
+    def step(self, ui, direction):
+        ui.guard(lambda: self.set(max(self.lo, min(self.hi, self.get() + direction * self.stepsize))))
+
+    def activate(self, ui):
+        cur = ui.guard(self.get)
+        txt = ui.input(self.label, f"{self.lo}-{self.hi}", "" if cur is None else str(cur))
+        if txt and txt.strip().lstrip("-").isdigit():
+            ui.guard(lambda: self.set(max(self.lo, min(self.hi, int(txt)))))
+
+
+# ---------------------------------------------------------------------------
+class UI:
+    def __init__(self, scr):
+        self.scr = scr
+        scr.keypad(True)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        self.color = curses.has_colors()
+        if self.color:
+            curses.start_color()
+            try:
+                curses.use_default_colors()
+                bg = -1
+            except curses.error:
+                bg = curses.COLOR_BLACK
+            curses.init_pair(1, curses.COLOR_BLACK, curses.COLOR_CYAN)    # bars
+            curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_YELLOW)  # selection
+            curses.init_pair(3, curses.COLOR_CYAN, bg)                     # values
+            curses.init_pair(4, curses.COLOR_RED, bg)                      # warnings
+            curses.init_pair(5, curses.COLOR_GREEN, bg)                    # good
+        self.BAR = curses.color_pair(1) if self.color else curses.A_REVERSE
+        self.SEL = curses.color_pair(2) if self.color else curses.A_REVERSE
+        self.VAL = curses.color_pair(3) if self.color else curses.A_NORMAL
+        self.WARN = curses.color_pair(4) | curses.A_BOLD if self.color else curses.A_BOLD
+        self.GOOD = curses.color_pair(5) if self.color else curses.A_NORMAL
+
+    # basic drawing ---------------------------------------------------------
+    @property
+    def size(self):
+        return self.scr.getmaxyx()
+
+    def put(self, y, x, text, attr=0):
+        h, w = self.size
+        if 0 <= y < h and x < w:
+            try:
+                self.scr.addnstr(y, max(0, x), text, max(0, w - max(0, x)), attr)
+            except curses.error:
+                pass   # writing the bottom-right cell raises; harmless
+
+    def bar(self, y, left, right=""):
+        h, w = self.size
+        self.put(y, 0, " " * w, self.BAR)
+        self.put(y, 0, left[: max(0, w - len(right) - 1)], self.BAR | curses.A_BOLD)
+        if right:
+            self.put(y, w - len(right), right, self.BAR)
+
+    def status_text(self):
+        parts = []
+        try:
+            from . import status
+            bat = (status.read() or {}).get("battery") or {}
+            if bat:
+                mark = "+" if bat.get("status") in ("charging", "full") else ""
+                parts.append(f"{bat.get('percent', '?')}%{mark}")
+        except Exception:
+            pass
+        parts.append(time.strftime("%H:%M"))
+        return " ".join(parts) + " "
+
+    def frame(self, title, hints):
+        self.scr.erase()
+        h, _ = self.size
+        self.bar(0, " " + title, self.status_text())
+        self.bar(h - 1, " " + hints)
+
+    def key(self, timeout_ms=None, edit=False):
+        self.scr.timeout(-1 if timeout_ms is None else timeout_ms)
+        try:
+            ch = self.scr.get_wch()
+        except curses.error:
+            return None
+        if isinstance(ch, str):
+            code = ord(ch) if len(ch) == 1 else -1
+        else:
+            code = ch
+        if code == curses.KEY_RESIZE:
+            return "resize"
+        table = _EDIT if edit else _NAV
+        if code in table:
+            return table[code]
+        if code == curses.KEY_PPAGE:
+            return PGUP
+        if code == curses.KEY_NPAGE:
+            return PGDN
+        return ch if isinstance(ch, str) else None
+
+    def guard(self, fn):
+        """Run fn, showing any error instead of crashing the app."""
+        try:
+            return fn()
+        except Exception as e:
+            self.message("Error", f"{type(e).__name__}: {e}", warn=True)
+            return None
+
+    # widgets -----------------------------------------------------------------
+    def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=1000):
+        """items: list of Item, or a callable returning one (rebuilt on every redraw)."""
+        sel, top = 0, 0
+        while True:
+            try:
+                current = items() if callable(items) else items
+            except Exception as e:
+                self.message("Error", f"{type(e).__name__}: {e}", warn=True)
+                return
+            if not current:
+                current = [Info("(nothing here)", lambda: "")]
+            sel = max(0, min(sel, len(current) - 1))
+            h, w = self.size
+            rows = h - 2
+            if sel < top:
+                top = sel
+            elif sel >= top + rows:
+                top = sel - rows + 1
+            self.frame(title, hints)
+            for i, item in enumerate(current[top: top + rows]):
+                idx = top + i
+                y = 1 + i
+                val = item.value() or ""
+                label = item.label
+                if isinstance(item, (Action, Submenu)) and idx < 9:
+                    label = f"{idx + 1} {label}"
+                room = max(0, w - len(label) - 3)
+                val = val[-room:] if len(val) > room else val
+                if idx == sel:
+                    self.put(y, 0, " " * w, self.SEL)
+                    self.put(y, 1, label, self.SEL | curses.A_BOLD)
+                    self.put(y, w - len(val) - 1, val, self.SEL)
+                else:
+                    self.put(y, 1, label)
+                    self.put(y, w - len(val) - 1, val, self.VAL)
+            if len(current) > rows:
+                self.put(1, w - 1, "^" if top > 0 else " ", self.VAL)
+                self.put(h - 2, w - 1, "v" if top + rows < len(current) else " ", self.VAL)
+            self.scr.refresh()
+
+            k = self.key(refresh_ms)
+            if k is None or k == "resize":
+                continue
+            item = current[sel]
+            if k == UP:
+                sel = (sel - 1) % len(current)
+            elif k == DOWN or k == TAB:
+                sel = (sel + 1) % len(current)
+            elif k == PGUP:
+                sel = max(0, sel - rows)
+            elif k == PGDN:
+                sel = min(len(current) - 1, sel + rows)
+            elif k == HOME:
+                sel = 0
+            elif k == END:
+                sel = len(current) - 1
+            elif k == LEFT:
+                item.step(self, -1)
+            elif k == RIGHT:
+                item.step(self, +1)
+            elif k == ENTER:
+                item.activate(self)
+            elif k == BACK:
+                return
+            elif isinstance(k, str) and k.isdigit() and k != "0":
+                n = int(k) - 1
+                if n < len(current) and isinstance(current[n], (Action, Submenu)):
+                    sel = n
+                    current[n].activate(self)
+
+    def wrap(self, text, width):
+        out = []
+        for para in str(text).split("\n"):
+            line = ""
+            for word in para.split(" "):
+                while len(word) > width:
+                    if line:
+                        out.append(line)
+                        line = ""
+                    out.append(word[:width])
+                    word = word[width:]
+                if len(line) + len(word) + (1 if line else 0) > width:
+                    out.append(line)
+                    line = word
+                else:
+                    line = f"{line} {word}" if line else word
+            out.append(line)
+        return out
+
+    def pager(self, title, text, hints="up/down:scroll  Esc:back"):
+        top = 0
+        while True:
+            h, w = self.size
+            lines = self.wrap(text, w - 2) if isinstance(text, str) else list(text)
+            rows = h - 2
+            top = max(0, min(top, max(0, len(lines) - rows)))
+            self.frame(title, hints)
+            for i, line in enumerate(lines[top: top + rows]):
+                self.put(1 + i, 1, line)
+            self.scr.refresh()
+            k = self.key()
+            if k == UP:
+                top -= 1
+            elif k == DOWN:
+                top += 1
+            elif k == PGUP:
+                top -= rows
+            elif k in (PGDN, ENTER):
+                if k == ENTER and top + rows >= len(lines):
+                    return
+                top += rows
+            elif k == BACK:
+                return
+
+    def message(self, title, text, warn=False):
+        h, w = self.size
+        lines = self.wrap(text, w - 2)
+        if len(lines) > h - 3:
+            return self.pager(title, text)
+        self.frame(title, "Enter/Esc: OK")
+        for i, line in enumerate(lines):
+            self.put(1 + i, 1, line, self.WARN if warn else 0)
+        self.scr.refresh()
+        while self.key() not in (ENTER, BACK):
+            pass
+
+    def confirm(self, title, text, default=False):
+        choice = 0 if default else 1
+        while True:
+            h, w = self.size
+            self.frame(title, "z/c:choose  Enter:ok  Esc:cancel")
+            for i, line in enumerate(self.wrap(text, w - 2)[: h - 4]):
+                self.put(1 + i, 1, line)
+            for i, label in enumerate((" Yes ", " No ")):
+                self.put(h - 2, 2 + i * 8, label, self.SEL if i == choice else self.VAL)
+            self.scr.refresh()
+            k = self.key()
+            if k in (LEFT, RIGHT, UP, DOWN, TAB):
+                choice = 1 - choice
+            elif k == ENTER:
+                return choice == 0
+            elif k == BACK:
+                return False
+            elif k in ("y", "Y"):
+                return True
+            elif k in ("n", "N"):
+                return False
+
+    def input(self, title, prompt, initial="", password=False, allow_empty=False):
+        """Single-line text entry. Returns the string, or None if cancelled."""
+        buf = list(initial)
+        pos = len(buf)
+        try:
+            curses.curs_set(1)
+        except curses.error:
+            pass
+        try:
+            while True:
+                h, w = self.size
+                self.frame(title, "Enter:ok  Esc:cancel  Sym:symbols")
+                for i, line in enumerate(self.wrap(prompt, w - 2)[: h - 5]):
+                    self.put(1 + i, 1, line)
+                shown = "*" * len(buf) if password else "".join(buf)
+                field = w - 4
+                start = max(0, pos - field + 1)
+                self.put(h - 3, 1, "> " + " " * field, self.VAL)
+                self.put(h - 3, 3, shown[start: start + field], self.VAL | curses.A_BOLD)
+                self.scr.move(h - 3, 3 + pos - start)
+                self.scr.refresh()
+                k = self.key(edit=True)
+                if k == ENTER:
+                    text = "".join(buf)
+                    if text or allow_empty:
+                        return text
+                elif k == BACK:
+                    return None
+                elif k == BKSP and pos > 0:
+                    del buf[pos - 1]
+                    pos -= 1
+                elif k == "delete" and pos < len(buf):
+                    del buf[pos]
+                elif k == LEFT:
+                    pos = max(0, pos - 1)
+                elif k == RIGHT:
+                    pos = min(len(buf), pos + 1)
+                elif k == HOME:
+                    pos = 0
+                elif k == END:
+                    pos = len(buf)
+                elif isinstance(k, str) and len(k) == 1 and k.isprintable():
+                    buf.insert(pos, k)
+                    pos += 1
+        finally:
+            try:
+                curses.curs_set(0)
+            except curses.error:
+                pass
+
+    def choose(self, title, options, current=0, hints="Enter:pick  /:filter  Esc:back"):
+        """Pick from a list of strings (with / to filter). Returns the index or None."""
+        flt = ""
+        sel, top = current, 0
+        while True:
+            view = [i for i, o in enumerate(options) if flt.lower() in o.lower()]
+            h, w = self.size
+            rows = h - 2
+            sel = max(0, min(sel, len(view) - 1)) if view else 0
+            if sel < top:
+                top = sel
+            elif sel >= top + rows:
+                top = sel - rows + 1
+            self.frame(f"{title}  /{flt}" if flt else title, hints)
+            for i, idx in enumerate(view[top: top + rows]):
+                attr = self.SEL if top + i == sel else 0
+                self.put(1 + i, 0, " " * w if attr else "", attr)
+                self.put(1 + i, 1, options[idx], attr)
+            self.scr.refresh()
+            k = self.key()
+            if k == UP:
+                sel = max(0, sel - 1)
+            elif k == DOWN:
+                sel = min(len(view) - 1, sel + 1)
+            elif k == PGUP:
+                sel = max(0, sel - rows)
+            elif k == PGDN:
+                sel = min(len(view) - 1, sel + rows)
+            elif k == ENTER and view:
+                return view[sel]
+            elif k == BACK:
+                if flt:
+                    flt = ""
+                else:
+                    return None
+            elif k == "/":
+                got = self.input(title, "Filter (part of the name):", flt, allow_empty=True)
+                if got is not None:
+                    flt, sel, top = got, 0, 0
+
+    def busy(self, title, text="Working..."):
+        self.frame(title, "please wait")
+        self.put(2, 1, text)
+        self.scr.refresh()
+
+    def shell(self, cmd, title="", pause=True):
+        """Leave curses, run a command on the real terminal, then come back."""
+        curses.def_prog_mode()
+        curses.endwin()
+        if title:
+            print(f"\n== {title} ==", flush=True)
+        try:
+            code = subprocess.call(cmd, shell=isinstance(cmd, str))
+        except OSError as e:
+            print(e)
+            code = 1
+        if pause:
+            input(f"\n[exit {code}] press Enter to return ")
+        curses.reset_prog_mode()
+        self.scr.refresh()
+        return code
+
+
+def run(main):
+    """Run main(ui) inside curses."""
+    locale.setlocale(locale.LC_ALL, "")
+    return curses.wrapper(lambda scr: main(UI(scr)))
+
+
+def sh(cmd, check=False, timeout=None):
+    """Run a command, return stdout (stripped). Raises on failure if check=True."""
+    r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True,
+                       timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or f"exit {r.returncode}")
+    return r.stdout.strip()

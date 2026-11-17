@@ -10,6 +10,7 @@ Modules
     status    cached live status written by czerod (/run/czero/status.json)
     i2c       dependency-free I2C helper
     tui       curses UI kit sized for the 320x170 screen
+    theme     colour themes (RGB palettes) used by tui; Settings > Display > Theme
 
 Hardware cheat sheet (kernel side)
     display   /dev/fb-lcd (panel-mipi-dbi, 320x170 RGB565), console on tty1
@@ -20,4 +21,4 @@ Hardware cheat sheet (kernel side)
     ir        /dev/ir-rx (gpio-ir, GPIO13) and /dev/ir-tx (gpio-ir-tx, GPIO12) via ir-ctl
     ext spi   /dev/spidev0.1 (CS1 = GPIO7)
 """
-__all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i2c", "tui"]
+__all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i2c", "theme", "tui"]

@@ -12,7 +12,7 @@ import time  # noqa: E402
 
 sys.path.insert(0, "/opt/czero/lib")
 
-from czero import audio, board, console, tui  # noqa: E402
+from czero import audio, board, console, theme, tui  # noqa: E402
 from czero.tui import Action, Choice, Info, Slider, Submenu, Toggle, sh  # noqa: E402
 
 CONSOLE_SETUP = "/etc/default/console-setup"
@@ -49,8 +49,42 @@ def set_font(size):
     sh(["setupcon", "--force"])
 
 
+def theme_page(ui):
+    """Colours of every czero screen (see czero.theme). Changes show at once; the launcher
+    picks them up when you return to it."""
+    current = theme.load()
+
+    def save(spec):
+        board.save_state(theme=spec)
+        ui.apply_theme(spec)
+        ui.invalidate()     # the other rows (preset name, colours, readability) changed too
+
+    def colour(label, role):
+        options = [(c, n) for n, c in theme.ROLE_SWATCHES[role].items()]
+        if current[role] not in dict(options):     # a preset's own colour: keep it listed
+            options.insert(0, (current[role], theme.swatch_name(current[role])))
+        return Choice(label, options, lambda: theme.load()[role],
+                      lambda c: save(theme.customised(theme.load(), role, c)))
+
+    def readability():
+        ratio, word = theme.readability(theme.load())
+        return f"{word} ({ratio:.1f}:1)"
+
+    return [
+        Choice("Preset", list(theme.PRESETS), lambda: theme.name(theme.load()),
+               lambda name: save({"preset": name})),
+        colour("Background", "bg"),
+        colour("Text", "text"),
+        colour("Bars", "bar"),
+        colour("Highlight", "highlight"),
+        colour("Values", "accent"),
+        Info("Readability", readability),
+    ]
+
+
 def display_page(ui):
     return [
+        Submenu("Theme", theme_page, detail=lambda: theme.name(theme.load())),
         Slider("Brightness", board.get_brightness, board.set_brightness, 1, 100, 5),
         Choice("Screen off after", [(0, "never"), (1, "1 min"), (2, "2 min"), (5, "5 min"),
                                     (10, "10 min"), (30, "30 min")],

@@ -62,7 +62,8 @@ if __name__ == "__main__":
 **Menus:** `ui.menu(title, items, hints="Enter:select  Esc:back", refresh_ms=2000)` returns when
 the user presses Esc/q. `items` is a list, or a callable returning one, which is re-evaluated
 after every Enter and on idle refresh. Item values are cached between refreshes, so slow
-getters are fine. Digits 1-9 quick-pick Actions and Submenus.
+getters are fine. A left/right step re-reads only that row; call `ui.invalidate()` in its
+setter if it changes other rows too. Digits 1-9 quick-pick Actions and Submenus.
 
 | Item | Use |
 |---|---|
@@ -96,6 +97,11 @@ while True:
     if k == tui.BACK:
         return
 ```
+- **Colours follow the user's theme** (Settings > Display > Theme). Use the `ui.*` attrs above,
+  never your own `curses.init_pair` or colour numbers: plain `ui.put` text gets the theme's
+  text colour, `ui.SEL` is the highlight, `ui.VAL` the accent, `ui.WARN`/`ui.GOOD` red/green-ish.
+  On the LCD a theme reprograms the console palette while the app runs, so `curses.COLOR_RED`
+  and friends show theme colours, not red. Theme colours are in `ui.theme` ("#rrggbb").
 - `ui.key()` returns `tui.UP DOWN LEFT RIGHT ENTER BACK TAB PGUP PGDN HOME END`, `"resize"`, a
   character, or None.
 - In nav mode the letters f/x/z/c/j/k/h/l/q/Space are turned into those names. To read raw

@@ -34,6 +34,28 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
 | `build/verify-image.sh [img.xz]` | Offline checks that run without booting. Must print `ALL CHECKS PASSED`. Add a check whenever you add a piece. |
 | `tools/tui-smoke-test.py` | Drives a TUI app in a 53x14 pty with scripted keys. |
 
+**Claude on the device (the VibeOS layer):**
+- Claude Code installs per user into `~/.local/bin/claude`. `/opt/czero/apps/claude.py` installs
+  it on first use and opens it in `~/.local/share/czero/apps`.
+- `rootfs/etc/claude-code/` holds what every on-device session knows:
+  - `CLAUDE.md`: the device, its limits and the rules.
+  - `.claude/skills/czero-app/SKILL.md`: the app template, the tui and hardware API, the test loop.
+  - `managed-settings.json`: allow-list, autoupdater off.
+- **Keep these in sync** when you change `czero.tui`, `czero.board` or `czero.audio` APIs.
+- `czero-preview <app> <keys>` (headless `tui`, triggered by `CZERO_KEYS`) is how an agent sees
+  app screens. ROOT apps need `--root`, which managed settings make an "ask".
+- Measured on the device (2.1.326):
+  - About 155 MB RSS at startup and about 5 s to first draw. A logged-in interactive session
+    sits near 195 MB.
+  - A second `claude -p` alongside it works through zram, about 130 MB swapped, and answers a
+    simple prompt in about 31 s.
+  - Docs say 4 GB minimum, so watch for OOM. For background probes, set `oom_score_adj` to 1000
+    so the user's session isn't the one killed.
+  - Login and credentials are in `~/.claude/.credentials.json` (the owner logged in with
+    their Claude account).
+- First real test (2026-11-16): on-device Claude built a working IR remote app (`ir.py`,
+  about 770 lines) from a plain request. It lives only on the device, in the user's apps folder.
+
 **Dev loop on a running device:** `tools/push-to-device.sh` (from Git Bash) copies `rootfs/` to the
 Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't need to rebuild the image.
 - The SSH host alias is `cardputer` (`cardputer.local`, user `neednotapply`, key `~/.ssh/cardputer_ed25519`).
@@ -58,7 +80,7 @@ Gotchas:
 | BMI270 IMU + BMM150 mag | I2C1 0x68, mag on the aux bus | `czero.imu` with Bosch's 8 KB config blob |
 | Power slide switch | GPIO6, low = off | czerod via `gpiomon`. Not gpio-keys, which would share input id 0001:0001 with the keyboard |
 | Grove mux | GPIO4, low = UART (GPIO14/15), high = I2C | `czero.board` |
-| IR rx / tx | GPIO13 / GPIO12 | stock `gpio-ir` / `gpio-ir-tx` overlays |
+| IR rx / tx | GPIO13 / GPIO12 | stock `gpio-ir` / `gpio-ir-tx` overlays. Use `/dev/ir-rx` and `/dev/ir-tx` (udev names); the lirc numbers follow probe order |
 | Camera | CSI | stock `imx219` overlay |
 
 M5IOE1 rules:
@@ -75,7 +97,8 @@ Upstream references:
 
 ## Status (2026-11-16)
 
-The first image (`czero-os-20261116-0920`) has booted on the owner's device.
+The first image (`czero-os-20261116-0920`) has booted on the owner's device. It is the **Lite** model,
+which has no IMU and no camera. Keep the IMU and camera code for the full model, but this unit can't test it.
 
 Working on hardware:
 - LCD and backlight;
@@ -90,6 +113,7 @@ Working on hardware:
   - The onboard mic is Line 1P on the left ADC. DMIC and Line 2 (the headset) are silent with
     nothing plugged in.
   - `route_mic` copies the left ADC to the right one, so recordings have the mic on both channels.
+- headphone output (checked by ear by the owner).
 
 Fixed after the first boot:
 - `/etc/asound.conf` needs `defaults.pcm.!card`. Without the `!`, ALSA rejects the file and every audio tool fails.
@@ -101,14 +125,16 @@ Fixed after the first boot:
 - Key LEDs now blink while a layer is locked by a double tap, as on M5's OS. czerod counts the
   stacked `+layer` / `-layer` lines from `keyd listen`. Check with `tools/key-layer-test.py`, a
   simulated keyboard that needs no one at the device.
+- keyd used to grab the IR receiver as well, because `gpio_ir_recv` reports the same input id,
+  0001:0001, as the keyboard. `[ids]` now excludes it by its keyd 2.5 fingerprint,
+  `-0001:0001:57446152`. That line must come before `0001:0001`, because the first matching line
+  wins. If the fingerprint changes, keyd just grabs the receiver again; the keyboard can't be lost.
 
 Open questions:
-- No IMU answers on any I2C bus. It is either not fitted on this unit or powered off.
 - BQ27220 AveragePower reads about 10x lower than V×I.
-- keyd also grabs `gpio_ir_recv`, which shares input id 0001:0001 with the keyboard.
 
 Still unverified:
-- headphone output and the headset mic;
+- the headset mic (Line 2);
 - the power switch;
 - USB OTG;
 - HDMI console mapping.

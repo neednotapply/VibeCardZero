@@ -37,6 +37,16 @@ the kernel so updates don't break the display, keyboard and audio. That pin is w
 - The key LEDs show which layer is active.
 - In the TUIs, **f/x** (or j/k) move up/down and **z/c** (or h/l) move left/right, so you rarely need Fn.
 
+**Claude (AI assistant):** open **Claude** from the `czero` menu or run `czero claude`.
+- The first run offers to install Claude Code from claude.ai and asks you to log in. Logging in
+  over SSH is easiest: run `ssh -t <host> czero claude`, then open the printed URL on your computer.
+- It starts in your apps folder.
+- Every session already knows how czero apps work. The system-wide guide, the `czero-app`
+  skill and the default settings live in `/etc/claude-code/`.
+- Ask for an app in plain words, for example "make a stopwatch with laps".
+- Claude tests apps with `czero-preview`, which runs an app without the screen and prints each
+  screen as text.
+
 **Writing an app:** create `~/.local/share/czero/apps/hello.py`:
 
 ```python
@@ -85,8 +95,9 @@ hw/firmware/      Bosch BMI270 config blob (BSD-3-Clause)
 hw/boot/          config.txt additions
 rootfs/           files copied into the image as-is
   opt/czero/lib/czero/   Python package: board, m5ioe1, battery, imu, audio, console, tui
-  opt/czero/apps/        settings.py, firstboot.py (+ your apps)
-  usr/local/bin/         czero (launcher), czero-ctl
+  opt/czero/apps/        settings.py, firstboot.py, claude.py (+ your apps)
+  usr/local/bin/         czero (launcher), czero-ctl, czero-preview
+  etc/claude-code/       what Claude knows on the device: CLAUDE.md, czero-app skill, settings
   usr/local/sbin/czerod  hardware daemon
 build/            image build scripts
 tools/            mkpanelfw.py, fetch-bmi270-config.py

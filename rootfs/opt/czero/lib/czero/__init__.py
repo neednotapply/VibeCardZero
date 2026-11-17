@@ -17,7 +17,7 @@ Hardware cheat sheet (kernel side)
     rtc       /dev/rtc0 (RX8130)
     audio     ALSA card "CardputerZero"
     camera    rpicam-hello / rpicam-still (IMX219)
-    ir        /dev/lirc* (gpio-ir RX on GPIO13, gpio-ir-tx on GPIO12) via ir-ctl
+    ir        /dev/ir-rx (gpio-ir, GPIO13) and /dev/ir-tx (gpio-ir-tx, GPIO12) via ir-ctl
     ext spi   /dev/spidev0.1 (CS1 = GPIO7)
 """
 __all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i2c", "tui"]

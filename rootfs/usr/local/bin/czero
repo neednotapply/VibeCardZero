@@ -13,58 +13,14 @@ Optional constants at the top of the file, read without importing it:
     ROOT = True                 run with sudo
     HIDDEN = True               keep out of the menu
 Use `from czero import tui` for the UI kit and `czero.board`, `czero.audio`, ... for hardware.
+See an app's screens without the LCD: czero-preview <app> [keys...]
 """
-import ast
 import os
-import subprocess
 import sys
 
 sys.path.insert(0, "/opt/czero/lib")
 
-APP_DIRS = ["/opt/czero/apps", os.path.expanduser("~/.local/share/czero/apps")]
-
-
-def read_meta(path):
-    meta = {"name": os.path.splitext(os.path.basename(path))[0], "path": path}
-    meta.update(TITLE=meta["name"].replace("_", " ").capitalize(), DESCRIPTION="", ROOT=False, HIDDEN=False)
-    try:
-        tree = ast.parse(open(path, encoding="utf-8").read(), path)
-    except (OSError, SyntaxError, ValueError) as e:
-        meta["DESCRIPTION"] = f"(broken: {e.__class__.__name__})"
-        return meta
-    doc = ast.get_docstring(tree)
-    if doc:
-        meta["DESCRIPTION"] = doc.strip().splitlines()[0]
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            key = node.targets[0].id
-            if key in ("TITLE", "DESCRIPTION", "ROOT", "HIDDEN"):
-                try:
-                    meta[key] = ast.literal_eval(node.value)
-                except ValueError:
-                    pass
-    return meta
-
-
-def discover():
-    apps = {}
-    for d in APP_DIRS:
-        try:
-            names = sorted(os.listdir(d))
-        except OSError:
-            continue
-        for fn in names:
-            if fn.endswith(".py") and not fn.startswith("_"):
-                m = read_meta(os.path.join(d, fn))
-                apps[m["name"]] = m
-    return apps
-
-
-def command(meta):
-    cmd = [sys.executable, meta["path"]]
-    if meta["ROOT"] and os.geteuid() != 0:
-        cmd = ["sudo", "--preserve-env=TERM,LANG"] + cmd
-    return cmd
+from czero.apps import command, discover  # noqa: E402
 
 
 def main():

@@ -1,0 +1,67 @@
+#!/usr/bin/python3
+"""czero-preview — run a czero app without the LCD and print its screens as text.
+
+  czero-preview [--root] <app-name | path/to/app.py> [key ...] [--size 53x14]
+
+The app runs for real (its actions really happen); only the screen and keyboard are
+simulated. Each time the app waits for a key, the 53x14 screen is printed in a box:
+a '>' in the left gutter marks the selected row, '!' a warning. Then the next key is fed.
+Apps marked ROOT (like settings) only run with --root, as the first argument, because their
+actions change the system: Claude Code asks the user before running those.
+
+Keys (space separated):
+  enter esc space tab up down left right bksp del pgup pgdn home end
+  wait        no key for 1 s (wait:5 = 5 s): time passes, menus refresh
+  text:abc    types "abc" literally (use for words that clash with key names)
+  anything else types its characters: "xx" = x, x;  "3" = 3
+Remember the czero nav keys: f/k up, x/j down, z/h left, c/l right, Esc/q back.
+
+Examples:
+  czero-preview --root settings          first screen of Settings
+  czero-preview --root settings 2 x esc q   open Sound, move down, back, quit
+  czero-preview ~/.local/share/czero/apps/hello.py enter
+"""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "/opt/czero/lib")
+
+from czero import apps  # noqa: E402
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    root_ok = bool(args) and args[0] == "--root"
+    if root_ok:
+        args = args[1:]
+    if not args:
+        sys.exit("usage: czero-preview [--root] <app> [key ...]")
+    size = "53x14"
+    if "--size" in args:
+        i = args.index("--size")
+        size = args[i + 1]
+        del args[i:i + 2]
+    meta = apps.find(args[0])
+    if not meta:
+        sys.exit(f"czero-preview: no app {args[0]!r} (czero --list shows them)")
+    if meta["ROOT"] and not root_ok:
+        sys.exit(f"czero-preview: {meta['name']} runs as root and its actions are real; "
+                 f"rerun as: czero-preview --root {' '.join(args)}")
+    env = dict(os.environ, CZERO_KEYS=" ".join(args[1:]), CZERO_SIZE=size,
+               TERM=os.environ.get("TERM", "linux"), PYTHONUNBUFFERED="1")
+    cmd = apps.command(meta, preserve_env=("CZERO_KEYS", "CZERO_SIZE", "TERM", "LANG", "PYTHONUNBUFFERED"))
+    print(f"# {meta['TITLE']} ({meta['path']}){' as root' if meta['ROOT'] else ''}, keys: {' '.join(args[1:]) or '(none)'}",
+          flush=True)
+    try:
+        code = subprocess.call(cmd, env=env, stdin=subprocess.DEVNULL, timeout=120)
+    except subprocess.TimeoutExpired:
+        sys.exit("czero-preview: the app ran for 120 s without finishing (stuck waiting on something?)")
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

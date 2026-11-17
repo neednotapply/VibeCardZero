@@ -22,6 +22,7 @@ Keys (the built-in keyboard has no plain arrow keys, so letters work too):
 import curses
 import locale
 import os
+import re
 import subprocess
 import time
 
@@ -183,14 +184,20 @@ class Slider(Item):
 
 # ---------------------------------------------------------------------------
 class UI:
-    def __init__(self, scr):
+    def __init__(self, scr, headless=False):
         self.scr = scr
+        self.headless = headless
         self._garbled = True     # repaint everything on the first frame
         scr.keypad(True)
         try:
             curses.curs_set(0)
         except curses.error:
             pass
+        if headless:   # no terminal: tag cells with the pair numbers below so previews can show them
+            self.color = True
+            self.BAR, self.SEL, self.VAL = 1 << 8, 2 << 8, 3 << 8
+            self.WARN, self.GOOD = (4 << 8) | curses.A_BOLD, 5 << 8
+            return
         self.color = curses.has_colors()
         if self.color:
             curses.start_color()
@@ -567,6 +574,11 @@ class UI:
 
     def shell(self, cmd, title="", pause=True):
         """Leave curses, run a command on the real terminal, then come back."""
+        if self.headless:   # preview: run it for real, show its output in the transcript
+            r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
+            out = (r.stdout + r.stderr).strip()
+            print(f"[shell] {cmd!r} -> exit {r.returncode}" + (f"\n{out[-800:]}" if out else ""), flush=True)
+            return r.returncode
         curses.def_prog_mode()
         curses.endwin()
         if title:
@@ -584,9 +596,126 @@ class UI:
 
 
 def run(main):
-    """Run main(ui) inside curses."""
+    """Run main(ui) inside curses, or headless when CZERO_KEYS is set (see czero-preview)."""
+    if os.environ.get("CZERO_KEYS") is not None:
+        return _run_headless(main)
     locale.setlocale(locale.LC_ALL, "")
     return curses.wrapper(lambda scr: main(UI(scr)))
+
+
+# ---------------------------------------------------------------------------
+# headless mode: lets a person or a coding agent see an app's screens as text, no LCD needed.
+#   CZERO_KEYS="x x enter wait esc"  CZERO_SIZE=53x14  python3 app.py
+# The app runs for real (its actions really happen); only the screen and keyboard are fake.
+
+NAMED_KEYS = {
+    "enter": "\n", "esc": "\x1b", "space": " ", "tab": "\t",
+    "up": curses.KEY_UP, "down": curses.KEY_DOWN, "left": curses.KEY_LEFT, "right": curses.KEY_RIGHT,
+    "bksp": curses.KEY_BACKSPACE, "del": curses.KEY_DC, "pgup": curses.KEY_PPAGE,
+    "pgdn": curses.KEY_NPAGE, "home": curses.KEY_HOME, "end": curses.KEY_END,
+}
+WAIT = "wait"    # no key for a while (wait = 1 s, wait:3 = 3 s): time passes, menus refresh
+
+
+class _KeysUsedUp(Exception):
+    pass
+
+
+def parse_keys(spec):
+    """'x x enter text:hi wait:2' -> keys. Named keys as above, wait[:seconds] pauses,
+    text:... types literally, anything else types its characters ("xx" = two presses of x)."""
+    keys = []
+    for tok in spec.split():
+        if tok.startswith("text:"):
+            keys += [(c, tok) for c in tok[5:]]
+        elif tok.lower() in NAMED_KEYS:
+            keys.append((NAMED_KEYS[tok.lower()], tok))
+        elif re.fullmatch(r"wait(:\d+(\.\d+)?)?", tok.lower()):
+            keys.append(((WAIT, float(tok.split(":")[1]) if ":" in tok else 1.0), tok))
+        else:
+            keys += [(c, c) for c in tok]
+    return keys
+
+
+class _HeadlessScreen:
+    """Stands in for the curses screen: draws into a text grid and prints it whenever the
+    app waits for a key, then feeds it the next scripted key."""
+    MARKS = {2: ">", 4: "!"}     # gutter: selected row, warning text
+
+    def __init__(self, keys, rows, cols):
+        self.rows, self.cols, self.keys = rows, cols, list(keys)
+        self.label, self.shown, self.count = "start", None, 0
+        self.erase()
+
+    def keypad(self, flag):
+        pass
+
+    def getmaxyx(self):
+        return self.rows, self.cols
+
+    def erase(self):
+        self.text = [[" "] * self.cols for _ in range(self.rows)]
+        self.pairs = [[0] * self.cols for _ in range(self.rows)]
+
+    clear = erase
+
+    def redrawwin(self):
+        pass
+
+    def refresh(self):
+        pass
+
+    def timeout(self, ms):
+        pass
+
+    def move(self, y, x):
+        pass
+
+    def addnstr(self, y, x, text, n, attr=0):
+        if not 0 <= y < self.rows:
+            return
+        for i, ch in enumerate(str(text)[:n]):
+            if 0 <= x + i < self.cols:
+                self.text[y][x + i] = ch
+                self.pairs[y][x + i] = (attr & 0xFF00) >> 8
+
+    def addstr(self, y, x, text, attr=0):
+        self.addnstr(y, x, text, len(str(text)), attr)
+
+    def snapshot(self, note=""):
+        rows = [next((m for p, m in self.MARKS.items() if p in self.pairs[y]), " ")
+                + "|" + "".join(r) + "|" for y, r in enumerate(self.text)]
+        if rows == self.shown:
+            print(f"--- no change after {self.label!r}{note} ---", flush=True)
+            return
+        self.shown, self.count = rows, self.count + 1
+        edge = " +" + "-" * self.cols + "+"
+        print("\n".join([f"--- screen {self.count} after {self.label!r}{note} ---", edge, *rows, edge]),
+              flush=True)
+
+    def get_wch(self):
+        self.snapshot()
+        if not self.keys:
+            raise _KeysUsedUp
+        key, self.label = self.keys.pop(0)
+        if isinstance(key, tuple):       # (WAIT, seconds)
+            time.sleep(key[1])
+            raise curses.error("no input (wait)")
+        return key
+
+
+def _run_headless(main):
+    cols, rows = (int(v) for v in os.environ.get("CZERO_SIZE", "53x14").lower().split("x"))
+    scr = _HeadlessScreen(parse_keys(os.environ["CZERO_KEYS"]), rows, cols)
+    try:
+        result = main(UI(scr, headless=True))
+    except _KeysUsedUp:
+        print("--- all keys used; the app was still waiting for input (stopped) ---", flush=True)
+        return None
+    scr.snapshot(" (app returned)")
+    if scr.keys:
+        print(f"--- app returned with {len(scr.keys)} key(s) unused ---", flush=True)
+    return result
 
 
 def sh(cmd, check=False, timeout=None):

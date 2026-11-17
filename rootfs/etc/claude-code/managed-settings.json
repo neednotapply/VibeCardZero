@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(czero --list)",
+      "Bash(czero-preview *)",
+      "Bash(python3 -m py_compile *)",
+      "Bash(czero-ctl info*)",
+      "Bash(czero-ctl battery)",
+      "Bash(czero-ctl battery --json)"
+    ],
+    "ask": [
+      "Bash(czero-preview --root *)"
+    ]
+  },
+  "env": {
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+    "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
+  }
+}

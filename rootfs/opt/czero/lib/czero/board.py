@@ -203,7 +203,9 @@ def init(log=print):
 def rebind_keyboard(log=print):
     """If the TCA8418 probed while held in reset, bind it now that reset is released."""
     dev = "/sys/bus/i2c/devices/1-0034"
-    if os.path.exists(dev) and not os.path.exists(dev + "/driver"):
+    drv = "/sys/bus/i2c/drivers/tca8418_keypad"
+    # No driver dir yet means the module hasn't loaded: it binds by itself when it does.
+    if os.path.exists(dev) and os.path.isdir(drv) and not os.path.exists(dev + "/driver"):
         try:
             with open("/sys/bus/i2c/drivers/tca8418_keypad/bind", "w") as f:
                 f.write("1-0034")

@@ -22,7 +22,7 @@ sys.path.insert(0, "/opt/czero/lib")
 from czero import board, status  # noqa: E402
 
 LOG_LOCK = threading.Lock()
-STATE = {"battery": None, "layers": [], "headphones": None}
+STATE = {"battery": None, "layers": [], "locked": [], "headphones": None}
 STATE_LOCK = threading.Lock()
 
 
@@ -60,7 +60,17 @@ LED_FOR_LAYER = {"shift": "shift", "fn": "fn", "sym": "sym"}
 
 
 def key_leds():
-    active = set()
+    """LED on = one-shot or held, blinking = locked (double tap), off = inactive.
+
+    `keyd listen` prints +layer / -layer per activation, and they stack. Measured with a
+    simulated keyboard:
+        tap          +sym              (next key: -sym)
+        double tap   +sym, +sym -sym   -> still active: locked by toggle(sym)
+        tap again    -sym              (unlocked)
+        hold         +sym ... -sym
+    So a "+" that arrives while the layer is already active is the lock, and the lock
+    ends when the activations drop back to zero."""
+    count, locked, shown = {}, set(), {}
     proc = subprocess.Popen(["keyd", "listen"], stdout=subprocess.PIPE, text=True)
     try:
         for line in proc.stdout:
@@ -70,15 +80,24 @@ def key_leds():
             layer = line[1:]
             if layer not in LED_FOR_LAYER:
                 continue
+            n = count.get(layer, 0)
             if line[0] == "+":
-                active.add(layer)
+                if n:
+                    locked.add(layer)
+                n += 1
             else:
-                active.discard(layer)
-            try:
-                board.set_key_led(LED_FOR_LAYER[layer], "on" if layer in active else "off")
-            except OSError as e:
-                log(f"[leds] {e}")
-            publish(layers=sorted(active))
+                n = max(0, n - 1)
+            if not n:
+                locked.discard(layer)
+            count[layer] = n
+            mode = "blink" if layer in locked else "on" if n else "off"
+            if shown.get(layer) != mode:
+                try:
+                    board.set_key_led(LED_FOR_LAYER[layer], mode)
+                    shown[layer] = mode
+                except OSError as e:
+                    log(f"[leds] {e}")
+            publish(layers=sorted(l for l, c in count.items() if c), locked=sorted(locked))
     finally:
         proc.kill()
 

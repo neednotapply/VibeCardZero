@@ -185,6 +185,7 @@ class Slider(Item):
 class UI:
     def __init__(self, scr):
         self.scr = scr
+        self._garbled = True     # repaint everything on the first frame
         scr.keypad(True)
         try:
             curses.curs_set(0)
@@ -242,8 +243,14 @@ class UI:
         parts.append(time.strftime("%H:%M"))
         return " ".join(parts) + " "
 
-    def frame(self, title, hints):
+    def frame(self, title, hints, full=False):
+        """Start a new screen. full=True also repaints every cell on the next refresh, which
+        wipes text that something else (kernel or boot messages, a child command) wrote to the
+        tty behind curses' back. Widgets do that on their first draw; plain redraws stay cheap."""
         self.scr.erase()
+        if full or self._garbled:
+            self.scr.redrawwin()
+            self._garbled = False
         h, _ = self.size
         self.bar(0, " " + title, self.status_text())
         self.bar(h - 1, " " + hints)
@@ -278,17 +285,32 @@ class UI:
             return None
 
     # widgets -----------------------------------------------------------------
-    def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=1000):
-        """items: list of Item, or a callable returning one (rebuilt on every redraw)."""
+    def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=2000):
+        """items: list of Item, or a callable returning one.
+
+        Item values (which may run commands or read hardware) are cached: moving the
+        selection only redraws. Values and the item list are refreshed after Enter, and
+        periodically while idle. The idle refresh backs off on pages with slow values so
+        they never eat the keyboard."""
         sel, top = 0, 0
+        current, cache = [], {}
+        stale, full = True, True
+        next_refresh, cost = 0.0, 0.0
         while True:
-            try:
-                current = items() if callable(items) else items
-            except Exception as e:
-                self.message("Error", f"{type(e).__name__}: {e}", warn=True)
-                return
-            if not current:
-                current = [Info("(nothing here)", lambda: "")]
+            if stale or time.monotonic() >= next_refresh:
+                t0 = time.monotonic()
+                try:
+                    current = items() if callable(items) else items
+                except Exception as e:
+                    self.message("Error", f"{type(e).__name__}: {e}", warn=True)
+                    return
+                if not current:
+                    current = [Info("(nothing here)", lambda: "")]
+                cache, stale = {}, False
+                cost = time.monotonic() - t0
+                refreshed = True
+            else:
+                refreshed = False
             sel = max(0, min(sel, len(current) - 1))
             h, w = self.size
             rows = h - 2
@@ -296,11 +318,19 @@ class UI:
                 top = sel
             elif sel >= top + rows:
                 top = sel - rows + 1
-            self.frame(title, hints)
+            self.frame(title, hints, full=full)
+            full = False
             for i, item in enumerate(current[top: top + rows]):
                 idx = top + i
                 y = 1 + i
-                val = item.value() or ""
+                if idx not in cache:
+                    t0 = time.monotonic()
+                    try:
+                        cache[idx] = item.value() or ""
+                    except Exception:
+                        cache[idx] = "?"
+                    cost += time.monotonic() - t0
+                val = cache[idx]
                 label = item.label
                 if isinstance(item, (Action, Submenu)) and idx < 9:
                     label = f"{idx + 1} {label}"
@@ -317,11 +347,21 @@ class UI:
                 self.put(1, w - 1, "^" if top > 0 else " ", self.VAL)
                 self.put(h - 2, w - 1, "v" if top + rows < len(current) else " ", self.VAL)
             self.scr.refresh()
+            if refreshed:   # wait at least 4x what the values cost to fetch
+                next_refresh = time.monotonic() + max(refresh_ms / 1000, 4 * cost)
 
-            k = self.key(refresh_ms)
-            if k is None or k == "resize":
+            k = self.key(max(50, int((next_refresh - time.monotonic()) * 1000)))
+            if k is None:
+                full = True    # idle refresh: also wipe any stray console text
+                continue
+            if k == "resize":
+                full = True
                 continue
             item = current[sel]
+            if k in (LEFT, RIGHT):
+                cache.pop(sel, None)        # only the stepped item changed
+            elif k == ENTER or (isinstance(k, str) and k.isdigit()):
+                stale = True                # an action may change anything
             if k == UP:
                 sel = (sel - 1) % len(current)
             elif k == DOWN or k == TAB:
@@ -368,13 +408,14 @@ class UI:
         return out
 
     def pager(self, title, text, hints="up/down:scroll  Esc:back"):
-        top = 0
+        top, full = 0, True
         while True:
             h, w = self.size
             lines = self.wrap(text, w - 2) if isinstance(text, str) else list(text)
             rows = h - 2
             top = max(0, min(top, max(0, len(lines) - rows)))
-            self.frame(title, hints)
+            self.frame(title, hints, full=full)
+            full = False
             for i, line in enumerate(lines[top: top + rows]):
                 self.put(1 + i, 1, line)
             self.scr.refresh()
@@ -397,7 +438,7 @@ class UI:
         lines = self.wrap(text, w - 2)
         if len(lines) > h - 3:
             return self.pager(title, text)
-        self.frame(title, "Enter/Esc: OK")
+        self.frame(title, "Enter/Esc: OK", full=True)
         for i, line in enumerate(lines):
             self.put(1 + i, 1, line, self.WARN if warn else 0)
         self.scr.refresh()
@@ -405,10 +446,11 @@ class UI:
             pass
 
     def confirm(self, title, text, default=False):
-        choice = 0 if default else 1
+        choice, full = (0 if default else 1), True
         while True:
             h, w = self.size
-            self.frame(title, "z/c:choose  Enter:ok  Esc:cancel")
+            self.frame(title, "z/c:choose  Enter:ok  Esc:cancel", full=full)
+            full = False
             for i, line in enumerate(self.wrap(text, w - 2)[: h - 4]):
                 self.put(1 + i, 1, line)
             for i, label in enumerate((" Yes ", " No ")):
@@ -429,7 +471,7 @@ class UI:
     def input(self, title, prompt, initial="", password=False, allow_empty=False):
         """Single-line text entry. Returns the string, or None if cancelled."""
         buf = list(initial)
-        pos = len(buf)
+        pos, full = len(buf), True
         try:
             curses.curs_set(1)
         except curses.error:
@@ -437,7 +479,8 @@ class UI:
         try:
             while True:
                 h, w = self.size
-                self.frame(title, "Enter:ok  Esc:cancel  Sym:symbols")
+                self.frame(title, "Enter:ok  Esc:cancel  Sym:symbols", full=full)
+                full = False
                 for i, line in enumerate(self.wrap(prompt, w - 2)[: h - 5]):
                     self.put(1 + i, 1, line)
                 shown = "*" * len(buf) if password else "".join(buf)
@@ -479,7 +522,7 @@ class UI:
     def choose(self, title, options, current=0, hints="Enter:pick  /:filter  Esc:back"):
         """Pick from a list of strings (with / to filter). Returns the index or None."""
         flt = ""
-        sel, top = current, 0
+        sel, top, full = current, 0, True
         while True:
             view = [i for i, o in enumerate(options) if flt.lower() in o.lower()]
             h, w = self.size
@@ -489,7 +532,8 @@ class UI:
                 top = sel
             elif sel >= top + rows:
                 top = sel - rows + 1
-            self.frame(f"{title}  /{flt}" if flt else title, hints)
+            self.frame(f"{title}  /{flt}" if flt else title, hints, full=full)
+            full = False
             for i, idx in enumerate(view[top: top + rows]):
                 attr = self.SEL if top + i == sel else 0
                 self.put(1 + i, 0, " " * w if attr else "", attr)
@@ -517,7 +561,7 @@ class UI:
                     flt, sel, top = got, 0, 0
 
     def busy(self, title, text="Working..."):
-        self.frame(title, "please wait")
+        self.frame(title, "please wait", full=True)
         self.put(2, 1, text)
         self.scr.refresh()
 
@@ -535,7 +579,7 @@ class UI:
         if pause:
             input(f"\n[exit {code}] press Enter to return ")
         curses.reset_prog_mode()
-        self.scr.refresh()
+        self._garbled = True   # the command drew on the tty: repaint it all
         return code
 
 

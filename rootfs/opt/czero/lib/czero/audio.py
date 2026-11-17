@@ -94,9 +94,13 @@ def set_speaker(enabled, persist=True):
 
 
 def route_mic(headset):
-    """Onboard MEMS mic is Line 1, the headset (jack) mic is Line 2."""
+    """Onboard mic is Line 1, the headset (jack) mic is Line 2. Both are mono and arrive on
+    the left ADC (measured on hardware: Line 1P picks up the speaker, DMIC and the right
+    channel stay silent), so the right ADC copies the left one: recordings get the mic in
+    both channels."""
     cset("PGAL Select", "Line 2P" if headset else "Line 1P")
     cset("PGAR Select", "Line 2N" if headset else "Line 1N")
+    cset("INPUTR MUX", "ADC1 channel to ADC2 channel")
 
 
 def set_mic_gain(step):

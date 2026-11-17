@@ -8,7 +8,10 @@ ConditionPathExists=!/var/lib/czero/firstboot.done
 [Service]
 Type=oneshot
 Environment=TERM=linux LANG=C.UTF-8
+# Boot status lines ("[ OK ] Started ...") would print over the wizard: pause them while it runs
+ExecStartPre=-/bin/kill -s RTMIN+21 1
 ExecStart=/usr/bin/python3 /opt/czero/apps/firstboot.py
+ExecStopPost=-/bin/kill -s RTMIN+20 1
 StandardInput=tty
 StandardOutput=tty
 TTYPath=/dev/tty1

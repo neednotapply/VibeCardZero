@@ -34,6 +34,12 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
 | `build/verify-image.sh [img.xz]` | Offline checks that run without booting. Must print `ALL CHECKS PASSED`. Add a check whenever you add a piece. |
 | `tools/tui-smoke-test.py` | Drives a TUI app in a 53x14 pty with scripted keys. |
 
+**Dev loop on a running device:** `tools/push-to-device.sh` (from Git Bash) copies `rootfs/` to the
+Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't need to rebuild the image.
+- The SSH host alias is `cardputer` (`cardputer.local`, user `neednotapply`, key `~/.ssh/cardputer_ed25519`).
+- The owner chose passwordless sudo on the device: `/etc/sudoers.d/010_czero-nopasswd`.
+- Overlays, panel firmware and DKMS sources still need `refresh-image.sh`, or a manual install plus a reboot.
+
 Gotchas:
 - Files must stay LF. `.gitattributes` enforces this, and the build refuses CRLF.
 - Windows Python's SSL store is broken. Run network tools such as `tools/fetch-bmi270-config.py` in WSL.
@@ -69,19 +75,43 @@ Upstream references:
 
 ## Status (2026-11-16)
 
-The first image has been built and passes `verify-image.sh`, but it **has not been booted on hardware yet**.
-All of the following is unverified on the device:
-- display orientation;
-- backlight and M5IOE1 behaviour;
-- whether the keyboard probes;
-- keyd layers and the key LEDs;
+The first image (`czero-os-20261116-0920`) has booted on the owner's device.
+
+Working on hardware:
+- LCD and backlight;
+- keyboard;
+- M5IOE1 (rev 0x5a, hw 0x06);
+- first-boot wizard;
+- Wi-Fi and SSH;
+- battery gauge;
+- RTC;
+- speaker and onboard mic. The mic records the speaker's 1 kHz test tone at about -51 dBFS with
+  PGA 8.
+  - The onboard mic is Line 1P on the left ADC. DMIC and Line 2 (the headset) are silent with
+    nothing plugged in.
+  - `route_mic` copies the left ADC to the right one, so recordings have the mic on both channels.
+
+Fixed after the first boot:
+- `/etc/asound.conf` needs `defaults.pcm.!card`. Without the `!`, ALSA rejects the file and every audio tool fails.
+- Boot and kernel messages printed over the TUI; it now repaints fully on each new screen.
+- Menus re-ran every status command on each keypress; values are now cached.
+  - Moving the selection went from 0.4–0.75 s to 2 ms.
+  - Settings pages read state files instead of running `timedatectl`, `hwclock` or `raspi-config`.
+- `keyd reload` segfaults keyd 2.5.0. Always use `systemctl restart keyd`.
+- Key LEDs now blink while a layer is locked by a double tap, as on M5's OS. czerod counts the
+  stacked `+layer` / `-layer` lines from `keyd listen`. Check with `tools/key-layer-test.py`, a
+  simulated keyboard that needs no one at the device.
+
+Open questions:
+- No IMU answers on any I2C bus. It is either not fitted on this unit or powered off.
+- BQ27220 AveragePower reads about 10x lower than V×I.
+- keyd also grabs `gpio_ir_recv`, which shares input id 0001:0001 with the keyboard.
+
+Still unverified:
+- headphone output and the headset mic;
 - the power switch;
-- ES8389 audio and headphone-jack naming;
-- the battery profile;
-- the IMU;
 - USB OTG;
-- HDMI console mapping;
-- the first-boot wizard.
+- HDMI console mapping.
 
 Known gaps:
 - The SR9900A USB Ethernet chip has no Linux driver.

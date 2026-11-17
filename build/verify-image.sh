@@ -55,6 +55,8 @@ check "tools: hwclock con2fbmap i2cdetect gpiomon amixer" "[ -x $MNT/usr/sbin/hw
 check "/var/lib/czero group-writable" "[ \"\$(stat -c %a $MNT/var/lib/czero)\" = 2775 ]"
 check "no stale firstboot.done"       "[ ! -e $MNT/var/lib/czero/firstboot.done ]"
 check "no policy-rc.d left"           "[ ! -e $MNT/usr/sbin/policy-rc.d ]"
+check "asound.conf card override"  "grep -q 'defaults.pcm.!card' $MNT/etc/asound.conf"
+check "console printk sysctl"         "[ -f $MNT/etc/sysctl.d/90-czero.conf ]"
 check "hostname"                      "[ -s $MNT/etc/hostname ]"
 echo "hostname: $(cat $MNT/etc/hostname)   rootfs used: $(df -h $MNT | awk 'NR==2{print $3" of "$2}')"
 [ $FAIL = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"

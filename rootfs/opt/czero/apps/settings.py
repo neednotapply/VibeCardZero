@@ -98,6 +98,14 @@ def wifi_ssid():
 
 
 def wifi_country():
+    # raspi-config stores the country on the kernel command line; reading it directly is
+    # instant, while starting raspi-config (a big shell script) takes about a second here.
+    try:
+        m = re.search(r"cfg80211\.ieee80211_regdom=(\S+)", open("/boot/firmware/cmdline.txt").read())
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
     return sh(["raspi-config", "nonint", "get_wifi_country"]) or "not set"
 
 
@@ -219,11 +227,14 @@ def ports_page(ui):
 # battery & sensors ----------------------------------------------------------------
 def battery_items(ui):
     from czero.battery import Battery
+    snap = {}    # one gauge read per menu refresh, shared by all the rows below
 
     def field(key, fmt="{}"):
         def get():
-            with Battery() as b:
-                v = b.read()[key]
+            if not snap:
+                with Battery() as b:
+                    snap.update(b.read())
+            v = snap[key]
             return "--" if v is None else fmt.format(v)
         return get
     return [
@@ -296,6 +307,10 @@ def _led_test(ui):
 
 # date & time ------------------------------------------------------------------------
 def tz_get():
+    # /etc/localtime links into zoneinfo; timedatectl would take ~0.3 s to ask timedated
+    target = os.path.realpath("/etc/localtime")
+    if "/zoneinfo/" in target:
+        return target.split("/zoneinfo/", 1)[1]
     return sh(["timedatectl", "show", "-p", "Timezone", "--value"])
 
 
@@ -311,15 +326,27 @@ def tz_pick(ui):
         sh(["timedatectl", "set-timezone", cities[c]], check=True)
 
 
+def rtc_read():
+    # sysfs is instant; "hwclock -r" waits for the next second boundary (up to 1 s)
+    try:
+        d = open("/sys/class/rtc/rtc0/date").read().strip()
+        t = open("/sys/class/rtc/rtc0/time").read().strip()
+        return f"{d} {t} UTC"
+    except OSError:
+        return "unreadable"
+
+
 def time_page(ui):
+    # Reads go straight to systemd's state files: "timedatectl show" has to start
+    # timedated over D-Bus, about 0.35 s per call on this CPU.
     return [
         Info("Now", lambda: time.strftime("%Y-%m-%d %H:%M:%S")),
         Action("Time zone", lambda: tz_pick(ui), detail=tz_get),
         Toggle("Network time (NTP)",
-               lambda: sh(["timedatectl", "show", "-p", "NTP", "--value"]) == "yes",
+               lambda: sh(["systemctl", "is-active", "systemd-timesyncd"]) == "active",
                lambda v: sh(["timedatectl", "set-ntp", "true" if v else "false"])),
-        Info("Synchronised", lambda: sh(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])),
-        Info("RTC", lambda: sh("hwclock -r 2>&1 | cut -c1-19") or "unreadable"),
+        Info("Synchronised", lambda: "yes" if os.path.exists("/run/systemd/timesync/synchronized") else "no"),
+        Info("RTC", rtc_read),
         Action("Save system time to RTC", lambda: ui.message("RTC", sh("hwclock -w --utc 2>&1") or "saved")),
     ]
 
@@ -334,7 +361,7 @@ def system_page(ui):
         Info("Kernel", lambda: os.uname().release),
         Info("Audio driver", lambda: sh("dkms status czero-audio 2>/dev/null | tail -1 | cut -c1-40") or "?"),
         Action("Keyboard layers (keyd)", lambda: ui.shell(["nano", "/etc/keyd/czero.conf"], pause=False)
-               or sh(["keyd", "reload"])),
+               or sh(["systemctl", "restart", "keyd"])),   # "keyd reload" crashes keyd 2.5.0
         Action("Reboot", lambda: ui.confirm("Reboot", "Reboot now?") and sh(["systemctl", "reboot"])),
         Action("Power off", lambda: ui.confirm("Power off", "Power off now?") and sh(["systemctl", "poweroff"])),
     ]

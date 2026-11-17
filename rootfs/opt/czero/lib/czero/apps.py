@@ -1,0 +1,70 @@
+"""Find czero apps: single Python files, no build step.
+
+    from czero import apps
+    apps.discover()            # {name: meta} for every app, user apps override system ones
+    apps.find("settings")      # meta dict or None
+    apps.command(meta)         # argv that runs it (adds sudo for ROOT apps)
+
+Metadata comes from module-level constants, read with ast (the file is never imported):
+    TITLE = "My app"       menu label (default: file name)
+    DESCRIPTION = "..."    one line (default: first line of the module docstring)
+    ROOT = True            run with sudo
+    HIDDEN = True          keep out of the launcher menu
+"""
+import ast
+import os
+import sys
+
+SYSTEM_DIR = "/opt/czero/apps"
+USER_DIR = os.path.expanduser("~/.local/share/czero/apps")
+APP_DIRS = [SYSTEM_DIR, USER_DIR]
+
+
+def read_meta(path):
+    meta = {"name": os.path.splitext(os.path.basename(path))[0], "path": path}
+    meta.update(TITLE=meta["name"].replace("_", " ").capitalize(), DESCRIPTION="", ROOT=False, HIDDEN=False)
+    try:
+        tree = ast.parse(open(path, encoding="utf-8").read(), path)
+    except (OSError, SyntaxError, ValueError) as e:
+        meta["DESCRIPTION"] = f"(broken: {e.__class__.__name__})"
+        return meta
+    doc = ast.get_docstring(tree)
+    if doc:
+        meta["DESCRIPTION"] = doc.strip().splitlines()[0]
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            key = node.targets[0].id
+            if key in ("TITLE", "DESCRIPTION", "ROOT", "HIDDEN"):
+                try:
+                    meta[key] = ast.literal_eval(node.value)
+                except ValueError:
+                    pass
+    return meta
+
+
+def discover():
+    found = {}
+    for d in APP_DIRS:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for fn in names:
+            if fn.endswith(".py") and not fn.startswith("_"):
+                m = read_meta(os.path.join(d, fn))
+                found[m["name"]] = m
+    return found
+
+
+def find(name_or_path):
+    """An app by name (`settings`) or by path to a .py file."""
+    if name_or_path.endswith(".py") and os.path.exists(name_or_path):
+        return read_meta(os.path.abspath(name_or_path))
+    return discover().get(name_or_path)
+
+
+def command(meta, preserve_env=("TERM", "LANG")):
+    cmd = [sys.executable, meta["path"]]
+    if meta["ROOT"] and os.geteuid() != 0:
+        cmd = ["sudo", "--preserve-env=" + ",".join(preserve_env)] + cmd
+    return cmd

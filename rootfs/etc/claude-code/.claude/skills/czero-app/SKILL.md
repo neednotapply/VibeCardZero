@@ -1,0 +1,148 @@
+---
+name: czero-app
+description: Create, change, fix or explain a czero app, a single-file Python curses app for this CardputerZero's 53x14 screen. Use for any request to make or edit an app, tool, game, utility or dashboard on this device, or when an app misbehaves.
+---
+
+# Building czero apps
+
+An app is **one Python file** in `~/.local/share/czero/apps/`. The file name is the app name
+(`stopwatch.py` is `czero stopwatch`). There is no build step and no registration: save the
+file and it is in the launcher. Use only the stdlib and the `czero` package (`/opt/czero/lib`).
+Files starting with `_` are not listed, so use them for helper modules the app imports.
+
+## Workflow
+
+1. If the request is vague, ask one short question; otherwise pick sensible defaults.
+2. Write the file from the template below. Keep it small and readable: the next person to edit
+   it might be you.
+3. `python3 -m py_compile ~/.local/share/czero/apps/<name>.py`
+4. Preview the screens and drive the app with keys:
+   `czero-preview <name> <keys...>`
+   Check every screen: nothing cut off at 53 columns, no `?`/`Error` values, Esc/q gets back
+   out. Fix and repeat. `wait` (1 s) or `wait:5` lets time pass, so live values and
+   menus refresh.
+5. Tell the user in one or two lines what it does and how to open it (`czero` menu or
+   `czero <name>`), plus any keys to know.
+
+## Template
+
+```python
+#!/usr/bin/python3
+"""Stopwatch: start, stop and lap times."""      # first docstring line = menu description
+TITLE = "Stopwatch"     # menu label. These constants must be plain literals (read without importing)
+# ROOT = True           # only if it really needs root
+# HIDDEN = True         # keep out of the menu
+
+import time
+from czero import tui
+from czero.tui import Action, Info
+
+
+def main(ui):
+    state = {"start": None}
+
+    def toggle():
+        state["start"] = None if state["start"] else time.monotonic()
+
+    ui.menu("Stopwatch", lambda: [
+        Info("Elapsed", lambda: f"{time.monotonic() - state['start']:.1f} s" if state["start"] else "stopped"),
+        Action("Start / stop", toggle),
+    ], refresh_ms=500)
+
+
+if __name__ == "__main__":
+    tui.run(main)
+```
+
+## UI kit: `from czero import tui`
+
+`tui.run(main)` calls `main(ui)` inside curses, or headless under `czero-preview`.
+`tui.sh(cmd, check=False, timeout=None)` runs a command and returns its stripped stdout.
+
+**Menus:** `ui.menu(title, items, hints="Enter:select  Esc:back", refresh_ms=2000)` returns when
+the user presses Esc/q. `items` is a list, or a callable returning one, which is re-evaluated
+after every Enter and on idle refresh. Item values are cached between refreshes, so slow
+getters are fine. Digits 1-9 quick-pick Actions and Submenus.
+
+| Item | Use |
+|---|---|
+| `Action(label, fn, detail="")` | Enter runs `fn()`. `detail` is a str or callable shown on the right. |
+| `Submenu(label, build, title=None)` | `build(ui)` returns items for a nested menu. |
+| `Info(label, get)` | Read-only value: `get()` returns a str/number. |
+| `Toggle(label, get, set, on="on", off="off")` | Enter flips it; z/c set it off/on. |
+| `Choice(label, options, get, set)` | `options` are values or `(value, text)` pairs. z/c cycles; Enter opens a picker. |
+| `Slider(label, get, set, lo=0, hi=100, step=5, unit="%")` | z/c step; Enter lets you type a number. |
+
+**Dialogs:**
+- `ui.message(title, text, warn=False)`
+- `ui.confirm(title, text, default=False)` returns a bool.
+- `ui.input(title, prompt, initial="", password=False, allow_empty=False)` returns a str, or None
+  if cancelled.
+- `ui.choose(title, options, current=0)` returns an index or None. Use `/` to filter long lists.
+- `ui.pager(title, text)` scrolls long text.
+- `ui.busy(title, text)` shows "please wait" before slow work.
+- `ui.shell(cmd, title="", pause=True)` leaves curses, runs a command on the real terminal (for
+  full-screen tools like nano or htop), then returns its exit code.
+- `ui.guard(fn)` runs `fn` and shows any exception instead of crashing.
+
+**Custom screens** (games, live views, drawings) use a loop:
+```python
+while True:
+    ui.frame("Title", "Esc: back")        # clears; draws the top bar (title, battery, clock) and bottom bar
+    h, w = ui.size                         # 14, 53; usable rows are 1..h-2
+    ui.put(2, 1, "text", ui.VAL)           # attrs: ui.VAL ui.SEL ui.WARN ui.GOOD ui.BAR, curses.A_BOLD
+    ui.scr.refresh()
+    k = ui.key(100)                        # wait up to 100 ms; None on timeout = your tick
+    if k == tui.BACK:
+        return
+```
+- `ui.key()` returns `tui.UP DOWN LEFT RIGHT ENTER BACK TAB PGUP PGDN HOME END`, `"resize"`, a
+  character, or None.
+- In nav mode the letters f/x/z/c/j/k/h/l/q/Space are turned into those names. To read raw
+  letters (typing, game controls), call `ui.key(timeout, edit=True)`. Then only arrows,
+  Enter, Esc, Tab and Backspace are translated.
+
+## Hardware: `from czero import board, audio, battery, status`
+
+- **`board`:**
+  - `get_brightness()` and `set_brightness(1-100)`
+  - `headphones_present()`, `power_switch_on()`
+  - `set_key_led("shift"|"fn"|"sym", "off"|"on"|"blink"|"fast")`. czerod also drives these from
+    the keyboard layers.
+  - `set_grove_5v(bool)`, `set_ext_5v(bool)`, `set_grove_mode("uart"|"i2c")`
+  - `load_state()` and `save_state(key=value)` for persistent settings in
+    `/var/lib/czero/hw.json`
+  - `info()`
+- **`audio`:** `available()`, `get_volume()`, `set_volume(0-100)`, `adjust_volume(d)`,
+  `toggle_mute()`, `set_speaker(bool)`, `set_mic_gain(0-14)`.
+  - Play: `aplay file.wav`. Make tones with the stdlib `wave` module at 48000 Hz, 16-bit, stereo.
+  - Record: `arecord -q -f S16_LE -r 48000 -c 2 -d 5 out.wav`. The mic is mono, copied to both channels.
+- **Battery:** for display use `status.read().get("battery")`, a dict that czerod refreshes every
+  30 s: `percent`, `status`, `voltage_mv`, `current_ma`, `time_to_empty_min`...
+  `battery.read()` reads the gauge directly, which is slower.
+- **IMU:** `from czero.imu import IMU`; `with IMU() as imu: if imu.present(): imu.start(); imu.read()`.
+  It returns `accel_ms2`, `gyro_rads` and `mag_ut`. **It is absent on the Lite model.** Always
+  check `present()` and show a message if it's missing.
+- **I2C:** `from czero.i2c import I2CDevice`; `I2CDevice(addr).read_reg(reg, n)` and
+  `.write_reg(reg, data)`. The Grove port is I2C bus 1 when grove_mode is "i2c".
+- **IR:** use `/dev/ir-rx` and `/dev/ir-tx`, never `/dev/lircN` (the numbers follow probe
+  order). `ir-ctl -d /dev/ir-rx -r` receives; `ir-ctl -d /dev/ir-tx -S nec:0x...` sends.
+  **GPIO:** `pinctrl get|set N`.
+- **Shell:** `czero-ctl --help` lists the same features.
+
+## Rules of thumb
+
+- **Fit the screen.** 53x14, with rows 1-12 usable under the bars. Truncate long text and use
+  `ui.pager` for anything longer.
+- **Be fast.** Import heavy modules inside the function that needs them. Never call a slow
+  command in a tight loop: cache values, or let `ui.menu` cache them. Show `ui.busy()` before
+  anything over about half a second.
+- **Be robust.** Wrap hardware and command calls so a missing device shows a message rather than
+  a traceback; `ui.guard` and the menu items already do this. Every screen must exit with Esc or q.
+- **Don't `print()` while curses is running.** Use `ui.message` or `ui.put`.
+- **Keep state** in a JSON file under `~/.local/share/czero/` (create the directory) or in
+  `board.save_state` for hardware settings.
+- **Background work:** use a `threading.Thread(daemon=True)` that writes into a dict, and draw
+  from the dict in the UI loop. Never draw from the thread.
+- **Look at real examples** in `/opt/czero/apps/settings.py` (menus, hardware) and the
+  docstrings in `/opt/czero/lib/czero/tui.py`.

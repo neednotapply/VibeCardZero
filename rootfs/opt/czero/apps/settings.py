@@ -291,8 +291,7 @@ def hardware_page(ui):
             f"&& chown {os.environ.get('SUDO_UID', '0')}:{os.environ.get('SUDO_GID', '0')} $f && ls -la $f",
             "photo")),
         Action("IR: receive (Ctrl+C stops)", lambda: ui.shell(
-            "ir-ctl -d $(for d in /sys/class/rc/rc*; do grep -q gpio-ir-recv $d/device/uevent 2>/dev/null"
-            " && ls $d | grep -m1 lirc; done | sed 's|^|/dev/|') -r", "IR receive")),
+            "ir-ctl -d /dev/ir-rx -r", "IR receive")),
         Action("Key LED test", lambda: _led_test(ui)),
         Action("Board info", lambda: ui.pager("Board", "\n".join(f"{k}: {v}" for k, v in board.info().items()))),
     ]

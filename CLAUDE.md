@@ -66,6 +66,11 @@ Gotchas:
 - Files must stay LF. `.gitattributes` enforces this, and the build refuses CRLF.
 - Windows Python's SSL store is broken. Run network tools such as `tools/fetch-bmi270-config.py` in WSL.
 - Debian's keyd binary is `keyd.rvaiya`, with a symlink at `/usr/local/bin/keyd`. It has no `check` command.
+- Themes (`czero.theme`) are RGB. On the LCD console, `tui` loads them into the 16-colour palette
+  (`ESC ] P`, with bright slots copied so bold text keeps its colour) and resets it (`ESC ] R`)
+  on exit and before `ui.shell` commands. Over SSH, the nearest xterm-256 colours are used.
+  The 8 stock console colours couldn't do muted themes, and bold black showed as dark grey,
+  which made bar and selection labels hard to read (1.4 to 2.6:1).
 
 ## Hardware map
 

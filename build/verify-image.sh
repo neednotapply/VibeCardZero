@@ -39,7 +39,7 @@ check "dkms source"                   "[ -f $MNT/usr/src/czero-audio-1.0/dkms.co
 check "kernel8.img present"           "[ -s $B/kernel8.img ]"
 check "keyd + alias"                  "[ -x $MNT/usr/bin/keyd.rvaiya ] && [ -L $MNT/usr/local/bin/keyd ]"
 check "keyd config"                   "[ -f $MNT/etc/keyd/czero.conf ]"
-check "czero python package"          "[ -f $MNT/opt/czero/lib/czero/tui.py ] && [ -f $MNT/usr/lib/python3/dist-packages/czero.pth ]"
+check "czero python package"          "[ -f $MNT/opt/czero/lib/czero/tui.py ] && [ -f $MNT/opt/czero/lib/czero/theme.py ] && [ -f $MNT/usr/lib/python3/dist-packages/czero.pth ]"
 check "czero / czero-ctl / czerod exec" "[ -x $MNT/usr/local/bin/czero ] && [ -x $MNT/usr/local/bin/czero-ctl ] && [ -x $MNT/usr/local/sbin/czerod ]"
 check "apps"                          "[ -x $MNT/opt/czero/apps/settings.py ] && [ -x $MNT/opt/czero/apps/firstboot.py ]"
 check "czero-early enabled"           "[ -L $MNT/etc/systemd/system/sysinit.target.wants/czero-early.service ]"

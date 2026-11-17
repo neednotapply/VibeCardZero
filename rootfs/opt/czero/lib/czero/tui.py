@@ -20,11 +20,15 @@ Keys (the built-in keyboard has no plain arrow keys, so letters work too):
     page    Fn+L / Fn+M         filter lists with /       quick pick 1-9
 """
 import curses
+import json
 import locale
 import os
 import re
 import subprocess
+import sys
 import time
+
+from . import theme
 
 os.environ.setdefault("ESCDELAY", "25")
 
@@ -188,6 +192,7 @@ class UI:
         self.scr = scr
         self.headless = headless
         self._garbled = True     # repaint everything on the first frame
+        self._invalid = False    # set by invalidate(): the open menu re-reads every value
         scr.keypad(True)
         try:
             curses.curs_set(0)
@@ -196,26 +201,66 @@ class UI:
         if headless:   # no terminal: tag cells with the pair numbers below so previews can show them
             self.color = True
             self.BAR, self.SEL, self.VAL = 1 << 8, 2 << 8, 3 << 8
-            self.WARN, self.GOOD = (4 << 8) | curses.A_BOLD, 5 << 8
+            self.WARN, self.GOOD, self.TEXT = (4 << 8) | curses.A_BOLD, 5 << 8, 0
+            self.theme = theme.load()
             return
         self.color = curses.has_colors()
+        self._mode = "mono"
         if self.color:
             curses.start_color()
-            try:
-                curses.use_default_colors()
-                bg = -1
-            except curses.error:
-                bg = curses.COLOR_BLACK
-            curses.init_pair(1, curses.COLOR_BLACK, curses.COLOR_CYAN)    # bars
-            curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_YELLOW)  # selection
-            curses.init_pair(3, curses.COLOR_CYAN, bg)                     # values
-            curses.init_pair(4, curses.COLOR_RED, bg)                      # warnings
-            curses.init_pair(5, curses.COLOR_GREEN, bg)                    # good
-        self.BAR = curses.color_pair(1) if self.color else curses.A_REVERSE
-        self.SEL = curses.color_pair(2) if self.color else curses.A_REVERSE
-        self.VAL = curses.color_pair(3) if self.color else curses.A_NORMAL
-        self.WARN = curses.color_pair(4) | curses.A_BOLD if self.color else curses.A_BOLD
-        self.GOOD = curses.color_pair(5) if self.color else curses.A_NORMAL
+            if os.environ.get("TERM", "").startswith("linux") and sys.stdout.isatty():
+                self._mode = "console"     # reprogram the console palette: exact colours
+            elif curses.COLORS >= 256:
+                self._mode = "256"
+            else:
+                self._mode = "basic"
+                try:
+                    curses.use_default_colors()
+                except curses.error:
+                    pass
+        self.apply_theme()
+
+    def apply_theme(self, spec=None):
+        """Colour the UI with a theme (a czero.theme spec or preset name; default: the device's
+        theme). It shows at the next refresh, including what is already on screen."""
+        global _palette_set
+        self.theme = theme.resolve(spec) if spec is not None else theme.load()
+        self._garbled = True
+        if self.headless:
+            return
+        if self._mode == "mono":
+            self.BAR = self.SEL = curses.A_REVERSE
+            self.VAL = self.GOOD = self.TEXT = curses.A_NORMAL
+            self.WARN = curses.A_BOLD
+            return
+        t = self.theme
+        if self._mode == "console":
+            slots, idx = theme.console_slots(t)
+            _write_tty(theme.console_palette(slots))
+            _palette_set = True
+        else:
+            table = theme.XTERM256 if self._mode == "256" else theme.BASIC8
+            idx = {role: theme.nearest(c, table) for role, c in t.items()}
+            if self._mode == "basic":
+                idx["bg"] = -1     # keep the terminal's own background
+        for n, fg, bg in ((1, "bar_text", "bar"), (2, "highlight_text", "highlight"),
+                          (3, "accent", "bg"), (4, "warn", "bg"), (5, "good", "bg"), (6, "text", "bg")):
+            f, b = idx[fg], idx[bg]
+            if f == b:     # the nearest colours collided: fall back to black or white letters
+                f = 0 if theme.luminance(t[bg]) > 0.2 else 7
+            curses.init_pair(n, f, b)
+        self.BAR = curses.color_pair(1)
+        self.SEL = curses.color_pair(2)
+        self.VAL = curses.color_pair(3)
+        self.WARN = curses.color_pair(4) | curses.A_BOLD
+        self.GOOD = curses.color_pair(5)
+        self.TEXT = curses.color_pair(6)
+        self.scr.bkgd(" ", self.TEXT)     # blank cells take the theme background
+
+    def invalidate(self):
+        """Make the open menu re-read all its values, e.g. after a left/right step that changed
+        other rows too (Enter already does this)."""
+        self._invalid = True
 
     # basic drawing ---------------------------------------------------------
     @property
@@ -223,7 +268,10 @@ class UI:
         return self.scr.getmaxyx()
 
     def put(self, y, x, text, attr=0):
+        """Draw text clipped to the screen. Text without a colour gets the theme's text colour."""
         h, w = self.size
+        if not attr & curses.A_COLOR:
+            attr |= self.TEXT
         if 0 <= y < h and x < w:
             try:
                 self.scr.addnstr(y, max(0, x), text, max(0, w - max(0, x)), attr)
@@ -304,6 +352,8 @@ class UI:
         stale, full = True, True
         next_refresh, cost = 0.0, 0.0
         while True:
+            if self._invalid:
+                stale, full, self._invalid = True, True, False
             if stale or time.monotonic() >= next_refresh:
                 t0 = time.monotonic()
                 try:
@@ -573,7 +623,9 @@ class UI:
         self.scr.refresh()
 
     def shell(self, cmd, title="", pause=True):
-        """Leave curses, run a command on the real terminal, then come back."""
+        """Leave curses, run a command on the real terminal, then come back. The command starts
+        on a clear screen, and the app's screen comes back blank until its next frame (menus
+        and dialogs redraw themselves)."""
         if self.headless:   # preview: run it for real, show its output in the transcript
             r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
             out = (r.stdout + r.stderr).strip()
@@ -581,6 +633,10 @@ class UI:
             return r.returncode
         curses.def_prog_mode()
         curses.endwin()
+        # Blank the screen before any palette change, so the LCD never shows our text in the
+        # wrong colours (stock slot 1 is red, slot 2 green)
+        _clear_terminal()
+        _reset_palette()       # the command gets the normal console colours
         if title:
             print(f"\n== {title} ==", flush=True)
         try:
@@ -591,6 +647,11 @@ class UI:
         if pause:
             input(f"\n[exit {code}] press Enter to return ")
         curses.reset_prog_mode()
+        # ncurses resumes on the first update and resets the palette (terminfo oc) as it does,
+        # so: resume onto a blank screen, then load our palette. The next frame draws the rest.
+        self.scr.erase()
+        self.scr.refresh()
+        self.apply_theme()     # the command may also have changed the theme
         self._garbled = True   # the command drew on the tty: repaint it all
         return code
 
@@ -600,7 +661,41 @@ def run(main):
     if os.environ.get("CZERO_KEYS") is not None:
         return _run_headless(main)
     locale.setlocale(locale.LC_ALL, "")
-    return curses.wrapper(lambda scr: main(UI(scr)))
+    try:
+        return curses.wrapper(lambda scr: main(UI(scr)))
+    finally:
+        _clear_terminal()      # clear first: a palette reset over the last frame would flash it
+        _reset_palette()
+
+
+_palette_set = False     # the console palette holds a theme and must be reset on the way out
+
+
+def _write_tty(text):
+    try:
+        os.write(sys.stdout.fileno(), text.encode())
+    except OSError:
+        pass
+
+
+def _reset_palette():
+    global _palette_set
+    if _palette_set:
+        _write_tty(theme.CONSOLE_RESET)
+        _palette_set = False
+
+
+def _clear_terminal():
+    """Leave a clean screen. The Linux console has no alternate screen, so without this the
+    last frame stays up under the shell prompt. A traceback, if any, prints after this."""
+    if not sys.stdout.isatty():
+        return
+    try:
+        seq = curses.tigetstr("clear") or b"\033[H\033[2J"
+    except curses.error:    # terminfo never loaded (curses failed to start)
+        seq = b"\033[H\033[2J"
+    sys.stdout.buffer.write(seq)
+    sys.stdout.flush()
 
 
 # ---------------------------------------------------------------------------

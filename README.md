@@ -28,7 +28,7 @@ the kernel so updates don't break the display, keyboard and audio. That pin is w
 | Command | What it does |
 |---|---|
 | `czero` | Opens the app launcher. It lists every `.py` file in `/opt/czero/apps` and `~/.local/share/czero/apps`. |
-| `czero settings` | Settings for display, sound, Wi-Fi/Bluetooth/SSH, ports and USB, battery, sensors, camera, IR, time and updates. |
+| `czero settings` | Settings for display (colour theme, brightness, font), sound, Wi-Fi/Bluetooth/SSH, ports and USB, battery, sensors, camera, IR, time and updates. |
 | `czero-ctl …` | Hardware control from the shell, e.g. `czero-ctl brightness 40`, `czero-ctl volume +5`, `czero-ctl battery`, `czero-ctl imu --watch`, `czero-ctl grove-5v on`. |
 
 **Keyboard:**

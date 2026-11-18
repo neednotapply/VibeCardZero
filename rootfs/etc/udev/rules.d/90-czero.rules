@@ -13,5 +13,7 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="tca8418", SYMLINK+="input/cz
 SUBSYSTEM=="lirc", DRIVERS=="gpio-ir-tx", SYMLINK+="ir-tx"
 SUBSYSTEM=="lirc", DRIVERS=="gpio_ir_recv", SYMLINK+="ir-rx"
 
-# Whenever a framebuffer appears (LCD or HDMI), put the console where the user wants it.
+# Whenever a framebuffer appears (LCD or HDMI) or a monitor is plugged in or out, put the
+# console where the user wants it (czero.console: LCD, HDMI or mirrored).
 ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", RUN+="/usr/local/bin/czero-ctl console apply"
+ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", RUN+="/usr/local/bin/czero-ctl console apply"

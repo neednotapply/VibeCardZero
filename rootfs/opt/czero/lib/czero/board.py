@@ -27,7 +27,7 @@ DEFAULTS = {
     "ext_5v": False,           # EXT header 5 V output + level shifters
     "hat_mode": "gpio",        # EXT HAT_P0/P1: "gpio" (GPIO26/23) or "usb" (hub port 4)
     "mic_standard": None,      # None = leave hardware default, or "ctia" / "omtp"
-    "console": "lcd",          # text console on "lcd" or "hdmi"
+    "console": "lcd",          # text console on "lcd", "hdmi", or "mirror" (LCD copied to HDMI)
 }
 
 # M5IOE1 firmware animates the key LEDs itself; these registers pick the pattern.

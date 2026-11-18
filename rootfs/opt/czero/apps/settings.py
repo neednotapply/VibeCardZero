@@ -90,9 +90,18 @@ def display_page(ui):
                                     (10, "10 min"), (30, "30 min")],
                lambda: state("screen_timeout", 5), lambda v: board.save_state(screen_timeout=v)),
         Choice("Console font", FONTS, get_font, set_font),
-        Choice("Console on", [("lcd", "built-in LCD"), ("hdmi", "HDMI")],
-               lambda: state("console", "lcd"), console.set_target),
+        Choice("Show screen on", [("lcd", "built-in LCD"), ("hdmi", "HDMI"), ("mirror", "both (mirror)")],
+               console.mode, lambda v: set_screen(ui, v)),
+        Info("HDMI monitor", console.hdmi_status),
     ]
+
+
+def set_screen(ui, target):
+    """LCD, HDMI, or both: the LCD stays 53x14 and HDMI shows it scaled up (czero.console)."""
+    console.set_target(target)
+    if target != "lcd" and not console.hdmi_connected():
+        ui.message("HDMI", "No HDMI monitor is connected, so the screen stays here. It moves "
+                           "over when you plug one in.")
 
 
 # sound --------------------------------------------------------------------------

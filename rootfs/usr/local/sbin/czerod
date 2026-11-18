@@ -6,6 +6,10 @@
   * battery       gauge profile check at start, status every 30 s, low-battery shutdown
   * headphones    route the mic to headset/onboard when the jack changes
   * rtc           write the RTC after NTP has synchronised the clock
+  * screen        backlight off after the idle timeout, back on at a key press (but not
+                  while the console is on HDMI only: then the LCD stays dark)
+  * hdmi          watch the HDMI hot-plug pin, so a cable change is acted on in about a
+                  second instead of at vc4's ~10 s poll (czero.console.watch_hotplug)
 Status for UIs goes to /run/czero/status.json (czero.status.read()).
 """
 import os
@@ -19,7 +23,7 @@ import time
 
 sys.path.insert(0, "/opt/czero/lib")
 
-from czero import board, status  # noqa: E402
+from czero import board, console, status  # noqa: E402
 
 LOG_LOCK = threading.Lock()
 STATE = {"battery": None, "layers": [], "locked": [], "headphones": None}
@@ -258,7 +262,7 @@ def screen_timeout():
     last_input = time.monotonic()
     dark = False
     try:   # a previous czerod may have died with the screen switched off
-        if board.get_brightness() == 0:
+        if board.get_brightness() == 0 and console.lcd_in_use():
             board.set_brightness(board.load_state()["brightness"], persist=False)
     except OSError as e:
         log(f"[screen] {e}")
@@ -286,11 +290,20 @@ def screen_timeout():
                 last_input = time.monotonic()
                 if dark:
                     dark = False
-                    board.set_brightness(board.load_state()["brightness"], persist=False)
+                    if console.lcd_in_use():
+                        board.set_brightness(board.load_state()["brightness"], persist=False)
         minutes = board.load_state().get("screen_timeout", 5) or 0
         if not dark and minutes and time.monotonic() - last_input > minutes * 60:
             dark = True
             board.set_brightness(0, persist=False)
+
+
+def hdmi_hotplug():
+    console.watch_hotplug(lambda plugged: log(
+        f"[hdmi] cable {'plugged in' if plugged else 'unplugged'}: re-checking the monitor"))
+    log("[hdmi] hot-plug pin not readable; the kernel's own polling is used")
+    while True:
+        time.sleep(3600)
 
 
 def main():
@@ -301,6 +314,7 @@ def main():
     forever("battery", battery, delay=30)
     forever("audio", headphones, delay=10)
     forever("screen", screen_timeout)
+    forever("hdmi", hdmi_hotplug)
     while True:
         time.sleep(3600)
 

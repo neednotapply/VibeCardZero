@@ -24,8 +24,8 @@ and the context behind them.
   `/lib/modules/<ver>/extra`. That is what M5's image does, and it is why its `apt upgrade` breaks.
 - **Apps use only Python 3 stdlib and curses**, with one file per app. App metadata is module
   constants: `TITLE`, `DESCRIPTION`, `ROOT`, `HIDDEN`. The shared kit lives in
-  `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console, theme, apps,
-  launcher, share).
+  `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console, mirror, theme,
+  apps, launcher, share).
 - **The `vibe` command is the launcher.** `/usr/local/bin/vibe` only wraps `czero/launcher.py`.
   It was called `czero` until 2026-11-17. The OS, the kit, the paths and `czero-ctl` /
   `czero-preview` keep the czero name.
@@ -141,6 +141,24 @@ Working on hardware:
     nothing plugged in.
   - `route_mic` copies the left ADC to the right one, so recordings have the mic on both channels.
 - headphone output (checked by ear by the owner).
+- HDMI (2026-11-17, a 1360x768 monitor, 16-bit `vc4drmfb`). Settings > Display > Show screen on
+  offers three modes (`czero.console`), all checked by the owner:
+  - built-in LCD: HDMI is cleared and goes into DPMS standby;
+  - HDMI: the LCD is cleared and its backlight stays off;
+  - both (mirror): `czero-mirror.service` copies the LCD onto HDMI at 4x, centred. A full
+    redraw takes about 45 ms, and it averages about 1% of one core.
+
+  Always clear the screen the console leaves: an unmapped framebuffer keeps its last frame,
+  which the owner saw as a "ghost" of the UI. vc4 creates its framebuffer only when a monitor is
+  first connected and keeps it after unplugging, so the DRM connector's `status` decides whether
+  HDMI is in use.
+
+  Hot-plug, as the owner wants it: an unplug never changes the saved mode. With no monitor the
+  console is on the LCD, so the device is never blind, and a replug restores the saved mode.
+  vc4 only notices a cable change at its ~10 s connector poll, which felt broken. So czerod
+  watches the hot-plug pin (GPIO28 HDMI_HPD_N, read through /dev/gpiomem) and writes `detect` to
+  the connector's status when the pin changes. The udev HOTPLUG rule then re-applies the mode,
+  about 1 s after the cable moves.
 
 Fixed after the first boot:
 - `/etc/asound.conf` needs `defaults.pcm.!card`. Without the `!`, ALSA rejects the file and every audio tool fails.
@@ -164,7 +182,7 @@ Still unverified:
 - the headset mic (Line 2);
 - the power switch;
 - USB OTG;
-- HDMI console mapping.
+- HDMI plugged in at boot (vc4 may then take fb0, before czero-early moves the console).
 
 Known gaps:
 - The SR9900A USB Ethernet chip has no Linux driver.

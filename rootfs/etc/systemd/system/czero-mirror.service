@@ -1,0 +1,11 @@
+[Unit]
+Description=czero-os: mirror the LCD onto HDMI (Settings > Display > Show screen on)
+# Not enabled: czero.console starts it in mirror mode, when a monitor is connected, and stops it otherwise.
+After=czero-early.service
+
+[Service]
+ExecStart=/usr/bin/python3 -m czero.mirror
+Environment=PYTHONPATH=/opt/czero/lib
+Restart=on-failure
+RestartSec=2
+Nice=5

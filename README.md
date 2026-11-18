@@ -29,7 +29,7 @@ the kernel so updates don't break the display, keyboard and audio. That pin is w
 | Command | What it does |
 |---|---|
 | `vibe` | Opens the app launcher, which also opens on the screen at boot. It lists every `.py` file in `/opt/czero/apps` and `~/.local/share/czero/apps`. |
-| `vibe settings` | Settings for display (colour theme, brightness, font), sound, Wi-Fi/Bluetooth/SSH, ports and USB, battery, sensors, camera, IR, time and updates. |
+| `vibe settings` | Settings for display (colour theme, brightness, font, HDMI: use it instead of the LCD or mirror the LCD onto it), sound, Wi-Fi/Bluetooth/SSH, ports and USB, battery, sensors, camera, IR, time and updates. |
 | `vibe export …` / `vibe import …` | Share apps as one-file packs (see below). |
 | `czero-ctl …` | Hardware control from the shell, e.g. `czero-ctl brightness 40`, `czero-ctl volume +5`, `czero-ctl battery`, `czero-ctl imu --watch`, `czero-ctl grove-5v on`. |
 

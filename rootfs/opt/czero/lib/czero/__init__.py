@@ -6,7 +6,8 @@ Modules
     battery   BQ27220 fuel gauge (I2C 0x55)
     imu       BMI270 accel/gyro + BMM150 magnetometer (I2C 0x68)
     audio     volume, mute, speaker, mic routing (ALSA card "CardputerZero")
-    console   which framebuffer (LCD or HDMI) the text console uses
+    console   where the text console is shown: LCD, HDMI, or the LCD mirrored onto HDMI
+    mirror    copies the LCD onto HDMI, scaled up (czero-mirror.service, in mirror mode)
     status    cached live status written by czerod (/run/czero/status.json)
     i2c       dependency-free I2C helper
     tui       curses UI kit sized for the 320x170 screen
@@ -28,4 +29,4 @@ __all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i
 
 # Kit version, YYYY.MM.DD. App packs carry the kit to devices without czero-os and only replace
 # an older copy there, so bump this whenever the kit changes.
-__version__ = "2026.11.17.1"
+__version__ = "2026.11.17.2"

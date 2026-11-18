@@ -12,7 +12,7 @@
   czero-ctl grove-mode uart|i2c        Grove port: UART (GPIO14/15) or I2C1
   czero-ctl hat-mode gpio|usb          EXT HAT_P0/P1: GPIO26/23 or USB hub port 4
   czero-ctl mic-standard ctia|omtp     headset mic wiring
-  czero-ctl console lcd|hdmi|apply     where the text console is shown
+  czero-ctl console lcd|hdmi|mirror    where the console is shown (apply: re-apply)
   czero-ctl battery [--json] [--configure]
   czero-ctl imu [--json] [--watch]
   czero-ctl ioe-dump                   raw M5IOE1 registers
@@ -161,7 +161,7 @@ def main():
     s = sub.add_parser("mic-standard"); s.add_argument("std", choices=["ctia", "omtp"])
     s.set_defaults(fn=lambda a: board.set_mic_standard(a.std))
 
-    s = sub.add_parser("console"); s.add_argument("target", choices=["lcd", "hdmi", "apply"])
+    s = sub.add_parser("console"); s.add_argument("target", choices=["lcd", "hdmi", "mirror", "apply"])
     s.set_defaults(fn=cmd_console)
 
     s = sub.add_parser("battery")

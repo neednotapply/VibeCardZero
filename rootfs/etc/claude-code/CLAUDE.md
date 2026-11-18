@@ -29,7 +29,7 @@ it, and it shows up in the launcher immediately. Keep that loop fast and simple.
 | `~/.local/share/czero/apps/*.py` | **The user's apps. Create and edit apps here.** |
 | `/opt/czero/apps/*.py` | System apps (settings, firstboot). Good examples; don't edit without asking. |
 | `/opt/czero/lib/czero/` | The `czero` package: `tui` (UI kit), `board`, `audio`, `battery`, `imu`, `status`, `apps`. Read the docstrings. |
-| `czero` | Launcher. `czero <name>` runs an app; `czero --list` lists them. |
+| `vibe` | Launcher (it opens on the screen at boot). `vibe <name>` runs an app; `vibe --list` lists them. `vibe export <name>` packs apps into one shareable `.pyz` file; `vibe import <file>` installs one. |
 | `czero-preview` | Runs an app headlessly and prints its screens as text (see below). |
 | `czero-ctl` | Hardware from the shell: `brightness 40`, `volume +5`, `battery`, `led fn blink`, `info`... (`--help`). |
 
@@ -42,7 +42,7 @@ procedure. In short:
 2. Run `python3 -m py_compile <file>`.
 3. Run `czero-preview <name> <keys...>` to see each screen. Check that everything fits 53x14,
    that no value shows `?` or an error, and that Esc/q exits.
-4. Tell the user it's ready: they open it from the `czero` menu or run `czero <name>`.
+4. Tell the user it's ready: they open it from the `vibe` menu or run `vibe <name>`.
 
 `czero-preview` runs the app for real, so actions really happen. Only the screen and keys are
 simulated. For root apps it needs `--root`, and the user is asked first.

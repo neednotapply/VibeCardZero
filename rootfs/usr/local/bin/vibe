@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+"""vibe: the app launcher. The code lives in the czero kit (czero/launcher.py), so app packs
+can carry it to devices without czero-os. `vibe --help` lists what it does."""
+import sys
+
+sys.path.insert(0, "/opt/czero/lib")
+
+from czero.launcher import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -14,8 +14,10 @@ mapfile -t FILES < <(find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' | 
 tar --owner=0 --group=0 --mode='u=rw,go=r' -cf - "${FILES[@]}" | ssh "$HOST" '
   set -e
   sudo tar -C / --no-overwrite-dir -xf -
-  sudo chmod 755 /usr/local/bin/czero* /usr/local/sbin/czerod \
+  sudo chmod 755 /usr/local/bin/czero-* /usr/local/bin/vibe /usr/local/sbin/czerod \
+                 /usr/local/sbin/vibe-getty \
                  /usr/lib/systemd/system-shutdown/czero.shutdown /opt/czero/apps/*.py
+  sudo rm -f /usr/local/bin/czero   # the launcher is called vibe now
   sudo systemctl daemon-reload
   sudo udevadm control --reload
   sudo udevadm trigger --subsystem-match=lirc   # re-apply rules to devices that never re-plug

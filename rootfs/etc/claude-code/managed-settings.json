@@ -1,7 +1,7 @@
 {
   "permissions": {
     "allow": [
-      "Bash(czero --list)",
+      "Bash(vibe --list)",
       "Bash(czero-preview *)",
       "Bash(python3 -m py_compile *)",
       "Bash(czero-ctl info*)",

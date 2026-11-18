@@ -6,7 +6,7 @@ description: Create, change, fix or explain a czero app, a single-file Python cu
 # Building czero apps
 
 An app is **one Python file** in `~/.local/share/czero/apps/`. The file name is the app name
-(`stopwatch.py` is `czero stopwatch`). There is no build step and no registration: save the
+(`stopwatch.py` is `vibe stopwatch`). There is no build step and no registration: save the
 file and it is in the launcher. Use only the stdlib and the `czero` package (`/opt/czero/lib`).
 Files starting with `_` are not listed, so use them for helper modules the app imports.
 
@@ -21,8 +21,8 @@ Files starting with `_` are not listed, so use them for helper modules the app i
    Check every screen: nothing cut off at 53 columns, no `?`/`Error` values, Esc/q gets back
    out. Fix and repeat. `wait` (1 s) or `wait:5` lets time pass, so live values and
    menus refresh.
-5. Tell the user in one or two lines what it does and how to open it (`czero` menu or
-   `czero <name>`), plus any keys to know.
+5. Tell the user in one or two lines what it does and how to open it (`vibe` menu or
+   `vibe <name>`), plus any keys to know.
 
 ## Template
 
@@ -59,8 +59,9 @@ if __name__ == "__main__":
 `tui.run(main)` calls `main(ui)` inside curses, or headless under `czero-preview`.
 `tui.sh(cmd, check=False, timeout=None)` runs a command and returns its stripped stdout.
 
-**Menus:** `ui.menu(title, items, hints="Enter:select  Esc:back", refresh_ms=2000)` returns when
-the user presses Esc/q. `items` is a list, or a callable returning one, which is re-evaluated
+**Menus:** `ui.menu(title, items, hints="Enter:select  Esc:back", refresh_ms=2000, back=True)`
+returns when the user presses Esc/q (`back=False` ignores them, so only an item or Ctrl+C
+leaves). `items` is a list, or a callable returning one, which is re-evaluated
 after every Enter and on idle refresh. Item values are cached between refreshes, so slow
 getters are fine. A left/right step re-reads only that row; call `ui.invalidate()` in its
 setter if it changes other rows too. Digits 1-9 quick-pick Actions and Submenus.
@@ -148,6 +149,10 @@ while True:
 - **Don't `print()` while curses is running.** Use `ui.message` or `ui.put`.
 - **Keep state** in a JSON file under `~/.local/share/czero/` (create the directory) or in
   `board.save_state` for hardware settings.
+- **Apps get shared.** `vibe export` packs the app file plus the `_helper.py` modules it
+  imports, nothing else, and the pack also runs on Cardputers without czero-os. So keep
+  everything the app needs in those files, create data files on first run, and use
+  `os.path.expanduser("~")` rather than a fixed home path.
 - **Background work:** use a `threading.Thread(daemon=True)` that writes into a dict, and draw
   from the dict in the UI loop. Never draw from the thread.
 - **Look at real examples** in `/opt/czero/apps/settings.py` (menus, hardware) and the

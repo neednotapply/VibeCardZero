@@ -1,7 +1,8 @@
 
  czero-os on CardputerZero
-   czero            app launcher
-   czero settings   settings
+   vibe             app launcher (opens on the screen at boot)
+   vibe settings    settings
+   vibe export/import   share apps as one-file packs
    czero-ctl        hardware from the shell
    Sym+key: symbols  Fn+F/Z/X/C: arrows
 

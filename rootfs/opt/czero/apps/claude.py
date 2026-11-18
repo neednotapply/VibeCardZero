@@ -3,7 +3,7 @@
 TITLE = "Claude"
 
 # Opens Claude Code in your apps folder (~/.local/share/czero/apps). Everything after the
-# app name goes to claude: `czero claude -c` continues the last chat, `czero claude update`
+# app name goes to claude: `vibe claude -c` continues the last chat, `vibe claude update`
 # updates it. How Claude works here is set system-wide in /etc/claude-code/ (CLAUDE.md, the
 # czero-app skill, managed-settings.json), so every session already knows the app method.
 import os

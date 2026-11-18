@@ -10,13 +10,34 @@ and the context behind them.
   in place with no compile step. Keep the weak hardware in mind: 512 MB of RAM and four Cortex-A53 cores.
 - **Full CardputerZero hardware support is the point of the project.** Never drop or stub out a
   peripheral to make something simpler.
-- **Boot to the command line.** There is no M5 launcher. Settings live in TUI apps.
+- **Boot to the vibe launcher, a text TUI, with a shell one Ctrl+C away.** There is no M5
+  launcher and no graphical UI. Settings live in TUI apps.
+  - tty1 logs in by itself: `getty@tty1.service.d/vibe-autologin.conf` runs
+    `/usr/local/sbin/vibe-getty`. Settings > System turns that off via
+    `/var/lib/czero/autologin.off`.
+  - `/etc/profile.d/vibe.sh` opens `vibe` at the first prompt on tty1, once `~/.profile` has run.
+  - The launcher's main screen ignores Esc, q and Backspace (`ui.menu(back=False)`). Only Ctrl+C
+    or its Shell item leave it. `ui.shell` sits out SIGINT while a command runs, so Ctrl+C in an
+    app (or in Claude) never takes the launcher down with it.
 - **Keep the kernel stock and upgradable.** Use mainline drivers plus device-tree overlays, and do
   the rest through DKMS or userspace Python. Never pin the kernel or copy `.ko` files into
   `/lib/modules/<ver>/extra`. That is what M5's image does, and it is why its `apt upgrade` breaks.
 - **Apps use only Python 3 stdlib and curses**, with one file per app. App metadata is module
   constants: `TITLE`, `DESCRIPTION`, `ROOT`, `HIDDEN`. The shared kit lives in
-  `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console).
+  `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console, theme, apps,
+  launcher, share).
+- **The `vibe` command is the launcher.** `/usr/local/bin/vibe` only wraps `czero/launcher.py`.
+  It was called `czero` until 2026-11-17. The OS, the kit, the paths and `czero-ctl` /
+  `czero-preview` keep the czero name.
+- **App packs (`czero/share.py`) must keep working on a stock M5 image.** A pack is a `.pyz`
+  zipapp holding the apps, `pack.json` and a copy of the kit. Run as `python3 pack.pyz` on a
+  device without `/opt/czero/lib`, it installs the kit to `~/.local/share/czero/lib` (plus a
+  `czero.pth` in the user site-packages) and a `~/.local/bin/vibe` wrapper.
+  - So the kit must run on older Python too: M5's image may have 3.11, so no 3.12+ syntax.
+  - **Bump `czero.__version__` whenever the kit changes.** A pack only replaces an older kit.
+  - The owner wants Share apps in Settings, not on the launcher's main screen (2026-11-17).
+    Settings runs as root, so its Share apps item runs `python3 -m czero.share` as
+    `$SUDO_USER`. The launcher shows Share apps only when there is no Settings app, as on M5's OS.
 - The owner delegates technical choices when the goal is clear: decide, then explain the decision.
 
 ## Building (Windows host, WSL Debian 13)
@@ -58,7 +79,8 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
 
 **Dev loop on a running device:** `tools/push-to-device.sh` (from Git Bash) copies `rootfs/` to the
 Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't need to rebuild the image.
-- The SSH host alias is `cardputer` (`cardputer.local`, user `neednotapply`, key `~/.ssh/cardputer_ed25519`).
+- The SSH host alias is `cardputer` (`vibecard.local`, user `neednotapply`, key `~/.ssh/cardputer_ed25519`).
+  The owner renamed the device from `cardputer` to `vibecard` on 2026-11-17.
 - The owner chose passwordless sudo on the device: `/etc/sudoers.d/010_czero-nopasswd`.
 - Overlays, panel firmware and DKMS sources still need `refresh-image.sh`, or a manual install plus a reboot.
 

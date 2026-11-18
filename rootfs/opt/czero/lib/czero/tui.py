@@ -24,6 +24,7 @@ import json
 import locale
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -340,8 +341,9 @@ class UI:
             return None
 
     # widgets -----------------------------------------------------------------
-    def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=2000):
-        """items: list of Item, or a callable returning one.
+    def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=2000, back=True):
+        """items: list of Item, or a callable returning one. Esc/q/Backspace return, unless
+        back=False: then only an item (or Ctrl+C) can leave, as on the launcher's main screen.
 
         Item values (which may run commands or read hardware) are cached: moving the
         selection only redraws. Values and the item list are refreshed after Enter, and
@@ -438,7 +440,8 @@ class UI:
             elif k == ENTER:
                 item.activate(self)
             elif k == BACK:
-                return
+                if back:
+                    return
             elif isinstance(k, str) and k.isdigit() and k != "0":
                 n = int(k) - 1
                 if n < len(current) and isinstance(current[n], (Action, Submenu)):
@@ -639,13 +642,23 @@ class UI:
         _reset_palette()       # the command gets the normal console colours
         if title:
             print(f"\n== {title} ==", flush=True)
+        # Ctrl+C reaches both the command and us. Only the command should stop, so sit it out
+        # like a shell does: with a handler, not SIG_IGN, so the command starts with the default.
         try:
-            code = subprocess.call(cmd, shell=isinstance(cmd, str))
-        except OSError as e:
-            print(e)
-            code = 1
-        if pause:
-            input(f"\n[exit {code}] press Enter to return ")
+            old = signal.signal(signal.SIGINT, _sit_out)
+        except ValueError:     # not the main thread
+            old = None
+        try:
+            try:
+                code = subprocess.call(cmd, shell=isinstance(cmd, str))
+            except OSError as e:
+                print(e)
+                code = 1
+            if pause:
+                input(f"\n[exit {code}] press Enter to return ")
+        finally:
+            if old is not None:
+                signal.signal(signal.SIGINT, old)
         curses.reset_prog_mode()
         # ncurses resumes on the first update and resets the palette (terminfo oc) as it does,
         # so: resume onto a blank screen, then load our palette. The next frame draws the rest.
@@ -669,6 +682,10 @@ def run(main):
 
 
 _palette_set = False     # the console palette holds a theme and must be reset on the way out
+
+
+def _sit_out(signum, frame):
+    """SIGINT handler while ui.shell runs a command: the command handles Ctrl+C, not us."""
 
 
 def _write_tty(text):
@@ -712,8 +729,8 @@ NAMED_KEYS = {
 WAIT = "wait"    # no key for a while (wait = 1 s, wait:3 = 3 s): time passes, menus refresh
 
 
-class _KeysUsedUp(Exception):
-    pass
+class _KeysUsedUp(BaseException):
+    """Ends a preview. Not an Exception, so ui.guard() doesn't show it as an app error."""
 
 
 def parse_keys(spec):

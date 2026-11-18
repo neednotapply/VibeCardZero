@@ -44,6 +44,7 @@ mount "$LR" "$MNT"
 mount "$LB" "$MNT/boot/firmware"
 
 rsync -rlt --chmod=D755,F644 "$ROOT/rootfs/" "$MNT/"
+rm -f "$MNT/usr/local/bin/czero"     # the launcher is called vibe now
 chmod 755 "$MNT"/usr/local/bin/* "$MNT"/usr/local/sbin/* \
           "$MNT"/usr/lib/systemd/system-shutdown/czero.shutdown "$MNT"/opt/czero/apps/*.py
 [ -e "$MNT/usr/bin/keyd" ] || ln -sf /usr/bin/keyd.rvaiya "$MNT/usr/local/bin/keyd"

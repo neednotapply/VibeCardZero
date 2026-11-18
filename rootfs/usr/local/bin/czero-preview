@@ -14,7 +14,7 @@ Keys (space separated):
   wait        no key for 1 s (wait:5 = 5 s): time passes, menus refresh
   text:abc    types "abc" literally (use for words that clash with key names)
   anything else types its characters: "xx" = x, x;  "3" = 3
-Remember the czero nav keys: f/k up, x/j down, z/h left, c/l right, Esc/q back.
+Remember the nav keys: f/k up, x/j down, z/h left, c/l right, Esc/q back.
 
 Examples:
   czero-preview --root settings          first screen of Settings
@@ -47,7 +47,7 @@ def main():
         del args[i:i + 2]
     meta = apps.find(args[0])
     if not meta:
-        sys.exit(f"czero-preview: no app {args[0]!r} (czero --list shows them)")
+        sys.exit(f"czero-preview: no app {args[0]!r} (vibe --list shows them)")
     if meta["ROOT"] and not root_ok:
         sys.exit(f"czero-preview: {meta['name']} runs as root and its actions are real; "
                  f"rerun as: czero-preview --root {' '.join(args)}")

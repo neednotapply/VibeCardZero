@@ -385,8 +385,25 @@ def time_page(ui):
 
 
 # system ----------------------------------------------------------------------------
+AUTOLOGIN_OFF = "/var/lib/czero/autologin.off"     # read by /usr/local/sbin/vibe-getty
+
+
+def set_autologin(on):
+    """tty1 logs in by itself and opens the launcher (on), or asks for the password first."""
+    if on:
+        try:
+            os.remove(AUTOLOGIN_OFF)
+        except FileNotFoundError:
+            pass
+    else:
+        os.makedirs(os.path.dirname(AUTOLOGIN_OFF), exist_ok=True)
+        open(AUTOLOGIN_OFF, "w").write("tty1 asks for a password (Settings > System)\n")
+
+
 def system_page(ui):
     return [
+        Toggle("Log in automatically (next boot)", lambda: not os.path.exists(AUTOLOGIN_OFF),
+               set_autologin),
         Action("Update software (apt)", lambda: ui.shell(
             "apt-get update && apt-get -y full-upgrade && apt-get -y autoremove", "system update")),
         Info("Disk free", lambda: sh("df -h / | awk 'NR==2{print $4\" of \"$2}'")),
@@ -400,6 +417,16 @@ def system_page(ui):
     ]
 
 
+def share_apps(ui):
+    """Export and import app packs (czero.share). Settings runs as root, so the page runs as
+    the user who opened Settings: it must see their apps, and the packs it writes are theirs."""
+    cmd = [sys.executable, "-m", "czero.share"]
+    user = os.environ.get("SUDO_USER")
+    if os.geteuid() == 0 and user and user != "root":
+        cmd = ["sudo", "-u", user, "-H", "--preserve-env=TERM,LANG", "--"] + cmd
+    ui.shell(cmd, pause=False)
+
+
 def main(ui):
     ui.menu("Settings", [
         Submenu("Display", display_page),
@@ -409,7 +436,8 @@ def main(ui):
         Submenu("Hardware", hardware_page),
         Submenu("Date & time", time_page),
         Submenu("System", system_page),
-    ], hints="Enter:open  1-7:jump  Esc:quit")
+        Action("Share apps", lambda: share_apps(ui), detail=">"),
+    ], hints="Enter:open  1-8:jump  Esc:quit")
 
 
 if __name__ == "__main__":

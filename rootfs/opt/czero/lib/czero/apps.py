@@ -18,6 +18,10 @@ import sys
 SYSTEM_DIR = "/opt/czero/apps"
 USER_DIR = os.path.expanduser("~/.local/share/czero/apps")
 APP_DIRS = [SYSTEM_DIR, USER_DIR]
+SYSTEM_LIB = "/opt/czero/lib"
+# The folder holding the czero package in use: SYSTEM_LIB on czero-os, or
+# ~/.local/share/czero/lib where an app pack installed the kit on another OS (see czero.share)
+LIB_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
 def read_meta(path):
@@ -65,6 +69,8 @@ def find(name_or_path):
 
 def command(meta, preserve_env=("TERM", "LANG")):
     cmd = [sys.executable, meta["path"]]
+    if LIB_DIR != SYSTEM_LIB:   # kit from an app pack: point the app (and root's Python) at it
+        cmd = ["env", f"PYTHONPATH={LIB_DIR}"] + cmd
     if meta["ROOT"] and os.geteuid() != 0:
         cmd = ["sudo", "--preserve-env=" + ",".join(preserve_env)] + cmd
     return cmd

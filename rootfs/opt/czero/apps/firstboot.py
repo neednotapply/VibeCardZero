@@ -128,8 +128,9 @@ def main(ui):
 
     os.makedirs(os.path.dirname(DONE), exist_ok=True)
     open(DONE, "w").write(f"configured for {user}\n")
-    ui.message("All set", f"Log in as '{user}'.\n\nType czero for the app launcher, "
-                          f"czero settings for settings, czero-ctl for hardware control.")
+    ui.message("All set", f"The vibe launcher opens now, and at every boot. Ctrl+C (or Shell "
+                          f"in its menu) leaves it for the command line; type vibe to get it "
+                          f"back.\n\nOver SSH, log in as '{user}'.")
 
 
 if __name__ == "__main__":

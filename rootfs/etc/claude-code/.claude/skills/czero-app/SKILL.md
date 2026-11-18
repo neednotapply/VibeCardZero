@@ -24,6 +24,30 @@ Files starting with `_` are not listed, so use them for helper modules the app i
 5. Tell the user in one or two lines what it does and how to open it (`vibe` menu or
    `vibe <name>`), plus any keys to know.
 
+**Fixing a bug:** start with the app's log, `~/.local/share/czero/logs/<name>.log` (newest run
+at the end). Then fix, compile, preview as above.
+
+## Logs: `~/.local/share/czero/logs/<name>.log`
+
+Every app has one with no code needed: `tui.run` and `vibe` start it. It records each run's
+start and end, crashes (even syntax and import errors), errors caught by `ui.guard` or shown with
+`ui.message(..., warn=True)` inside an `except` block (with the traceback), menu values that
+failed (shown as `?`), the screen at the time, the user's last steps, and stderr of commands the
+app runs. Previews (`czero-preview`) aren't logged; they print everything already.
+
+Add your own lines with the standard `logging` module. Do this for anything that is useful when
+a bug report comes in, and in every `except` that handles an error quietly:
+```python
+import logging
+log = logging.getLogger(__name__)
+log.info("sent %s to %s", code, device)          # notable events (INFO and up are kept)
+try:
+    ...
+except OSError:
+    log.exception("couldn't read %s", path)      # message + traceback, then carry on
+```
+Never log passwords, tokens or what the user types into password fields.
+
 ## Template
 
 ```python
@@ -33,9 +57,12 @@ TITLE = "Stopwatch"     # menu label. These constants must be plain literals (re
 # ROOT = True           # only if it really needs root
 # HIDDEN = True         # keep out of the menu
 
+import logging
 import time
 from czero import tui
 from czero.tui import Action, Info
+
+log = logging.getLogger(__name__)      # lands in ~/.local/share/czero/logs/stopwatch.log
 
 
 def main(ui):
@@ -43,6 +70,7 @@ def main(ui):
 
     def toggle():
         state["start"] = None if state["start"] else time.monotonic()
+        log.info("started" if state["start"] else "stopped")
 
     ui.menu("Stopwatch", lambda: [
         Info("Elapsed", lambda: f"{time.monotonic() - state['start']:.1f} s" if state["start"] else "stopped"),
@@ -81,7 +109,7 @@ setter if it changes other rows too. Digits 1-9 quick-pick Actions and Submenus.
 - `ui.input(title, prompt, initial="", password=False, allow_empty=False)` returns a str, or None
   if cancelled.
 - `ui.choose(title, options, current=0)` returns an index or None. Use `/` to filter long lists.
-- `ui.pager(title, text)` scrolls long text.
+- `ui.pager(title, text, end=False)` scrolls long text (`end=True` opens at the bottom).
 - `ui.busy(title, text)` shows "please wait" before slow work.
 - `ui.shell(cmd, title="", pause=True)` leaves curses, runs a command on the real terminal (for
   full-screen tools like nano or htop), then returns its exit code.
@@ -146,6 +174,8 @@ while True:
   anything over about half a second.
 - **Be robust.** Wrap hardware and command calls so a missing device shows a message rather than
   a traceback; `ui.guard` and the menu items already do this. Every screen must exit with Esc or q.
+  An error you catch and hide (`except: pass`, `return []`) never reaches the log: add
+  `log.exception(...)` there.
 - **Don't `print()` while curses is running.** Use `ui.message` or `ui.put`.
 - **Keep state** in a JSON file under `~/.local/share/czero/` (create the directory) or in
   `board.save_state` for hardware settings.

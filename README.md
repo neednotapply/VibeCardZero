@@ -55,6 +55,11 @@ the kernel so updates don't break the display, keyboard and audio. That pin is w
 - Ask for an app in plain words, for example "make a stopwatch with laps".
 - Claude tests apps with `czero-preview`, which runs an app without the screen and prints each
   screen as text.
+- **Every app keeps its own log** in `~/.local/share/czero/logs/<app>.log`, with nothing to set
+  up. It holds crashes and errors with the traceback, the screen you saw and your last few
+  steps. When an app misbehaves, tell Claude ("rtttl crashed when I saved a tune"): it reads
+  the log, so you never copy an error off the small screen. If an app crashes, the launcher says
+  so. **Settings → System → App logs** shows the logs on the device.
 
 **Writing an app:** create `~/.local/share/czero/apps/hello.py`:
 

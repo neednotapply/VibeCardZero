@@ -20,6 +20,8 @@ In the menu, Enter or 1-9 runs an app. Ctrl+C or "Shell" leaves the launcher for
 line (type vibe to come back). Esc, q and Backspace do nothing on this screen, so a stray key
 can't drop you out of it. Settings > Share apps exports and imports app packs (see czero.share);
 where there is no Settings app (a pack installed on M5's OS), the menu has Share apps itself.
+Apps run through `python3 -m czero.apps`, which starts their log (czero.log); if one crashes,
+the launcher says so and where its log is.
 """
 import os
 import sys
@@ -49,6 +51,21 @@ def main(argv=None):
     return menu()
 
 
+def run_app(ui, meta):
+    """Run an app from the menu. If it crashes, say so: otherwise the menu just comes back and
+    the error is lost. Every app keeps a log (czero.log), which Claude can read to fix it."""
+    code = ui.shell(command(meta), pause=False)
+    if code in (0, 130, -2):        # fine, or stopped with Ctrl+C
+        return
+    from . import log
+    why = log.last_crash(meta["name"])
+    ui.message(f"{meta['TITLE']} stopped",
+               (f"It crashed: {why[:160]}" if why else f"It stopped with an error (exit {code}).")
+               + f"\n\nDetails are in its log: {log.short(log.path(meta['name']))}"
+               + f"\n\nTo fix it, open Claude and ask it to fix {meta['name']}: it reads the log.",
+               warn=True)
+
+
 def menu():
     from . import tui
 
@@ -61,7 +78,7 @@ def menu():
         apps = discover()
         for m in sorted(apps.values(), key=lambda m: (m["name"] != "settings", m["TITLE"].lower())):
             if not m["HIDDEN"]:
-                items.append(tui.Action(m["TITLE"], lambda m=m: ui.shell(command(m), pause=False)))
+                items.append(tui.Action(m["TITLE"], lambda m=m: run_app(ui, m)))
         if "settings" not in apps:   # Share apps lives in Settings; without it (a pack on M5's OS), here
             items.append(tui.Submenu("Share apps", share_page))
         items.append(tui.Action("Shell (exit launcher)", lambda: sys.exit(0)))

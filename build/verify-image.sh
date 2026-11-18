@@ -39,7 +39,7 @@ check "dkms source"                   "[ -f $MNT/usr/src/czero-audio-1.0/dkms.co
 check "kernel8.img present"           "[ -s $B/kernel8.img ]"
 check "keyd + alias"                  "[ -x $MNT/usr/bin/keyd.rvaiya ] && [ -L $MNT/usr/local/bin/keyd ]"
 check "keyd config"                   "[ -f $MNT/etc/keyd/czero.conf ]"
-check "czero python package"          "ls $MNT/opt/czero/lib/czero/{tui,theme,apps,launcher,share,console,mirror}.py && [ -f $MNT/usr/lib/python3/dist-packages/czero.pth ]"
+check "czero python package"          "ls $MNT/opt/czero/lib/czero/{tui,theme,apps,launcher,share,console,mirror,log}.py && [ -f $MNT/usr/lib/python3/dist-packages/czero.pth ]"
 check "kit version set"               "grep -q '^__version__ = \"[0-9.]*\"' $MNT/opt/czero/lib/czero/__init__.py"
 check "vibe / czero-ctl / czerod exec" "[ -x $MNT/usr/local/bin/vibe ] && [ -x $MNT/usr/local/bin/czero-ctl ] && [ -x $MNT/usr/local/sbin/czerod ]"
 check "no old czero command"          "[ ! -e $MNT/usr/local/bin/czero ]"

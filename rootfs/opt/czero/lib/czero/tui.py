@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 
-from . import theme
+from . import log, theme
 
 os.environ.setdefault("ESCDELAY", "25")
 
@@ -70,10 +70,16 @@ class Item:
         pass
 
 
+def _bad_value(e):
+    """A menu value failed (it shows as "?"): note it in the app's log."""
+    log.error(e, where="a menu value", ui_context=False, level="WARNING")
+
+
 def _detail(detail):
     try:
         return (detail() if callable(detail) else detail) or ""
-    except Exception:
+    except Exception as e:
+        _bad_value(e)
         return "?"
 
 
@@ -109,6 +115,7 @@ class Info(Item):
         try:
             return str(self.get())
         except Exception as e:
+            _bad_value(e)
             return f"? {e}"[:24]
 
 
@@ -119,7 +126,8 @@ class Toggle(Item):
     def value(self):
         try:
             return self.on if self.get() else self.off
-        except Exception:
+        except Exception as e:
+            _bad_value(e)
             return "?"
 
     def activate(self, ui):
@@ -149,7 +157,8 @@ class Choice(Item):
     def value(self):
         try:
             cur = self.get()
-        except Exception:
+        except Exception as e:
+            _bad_value(e)
             return "?"
         return dict(self.options).get(cur, str(cur))
 
@@ -171,7 +180,8 @@ class Slider(Item):
     def value(self):
         try:
             v = self.get()
-        except Exception:
+        except Exception as e:
+            _bad_value(e)
             return "?"
         width = 10
         filled = round((v - self.lo) / max(1, self.hi - self.lo) * width)
@@ -194,6 +204,7 @@ class UI:
         self.headless = headless
         self._garbled = True     # repaint everything on the first frame
         self._invalid = False    # set by invalidate(): the open menu re-reads every value
+        log.set_screen(self.screen_text)   # errors in the app's log show what was on screen
         scr.keypad(True)
         try:
             curses.curs_set(0)
@@ -312,6 +323,7 @@ class UI:
         self.bar(h - 1, " " + hints)
 
     def key(self, timeout_ms=None, edit=False):
+        log.check_size()     # cheap; keeps a runaway log in bounds
         self.scr.timeout(-1 if timeout_ms is None else timeout_ms)
         try:
             ch = self.scr.get_wch()
@@ -333,12 +345,27 @@ class UI:
         return ch if isinstance(ch, str) else None
 
     def guard(self, fn):
-        """Run fn, showing any error instead of crashing the app."""
+        """Run fn, showing any error instead of crashing the app (and logging it, see czero.log)."""
         try:
             return fn()
         except Exception as e:
-            self.message("Error", f"{type(e).__name__}: {e}", warn=True)
+            log.error(e, where="ui.guard")
+            self.message("Error", f"{type(e).__name__}: {e}\n\n(Saved in the app's log.)", warn=True)
             return None
+
+    def screen_text(self):
+        """What is on the screen now, as a list of strings (for logs)."""
+        if self.headless:
+            return ["".join(row).rstrip() for row in self.scr.text]
+        h, w = self.scr.getmaxyx()
+        enc = locale.getpreferredencoding(False) or "utf-8"
+        out = []
+        for y in range(h):
+            try:
+                out.append(self.scr.instr(y, 0, w).decode(enc, "replace").rstrip())
+            except curses.error:
+                out.append("")
+        return out
 
     # widgets -----------------------------------------------------------------
     def menu(self, title, items, hints="Enter:select  Esc:back", refresh_ms=2000, back=True):
@@ -353,6 +380,7 @@ class UI:
         current, cache = [], {}
         stale, full = True, True
         next_refresh, cost = 0.0, 0.0
+        log.step(f"menu {title}")
         while True:
             if self._invalid:
                 stale, full, self._invalid = True, True, False
@@ -361,7 +389,9 @@ class UI:
                 try:
                     current = items() if callable(items) else items
                 except Exception as e:
-                    self.message("Error", f"{type(e).__name__}: {e}", warn=True)
+                    log.error(e, where=f"building menu {title!r}")
+                    self.message("Error", f"{type(e).__name__}: {e}\n\n(Saved in the app's log.)",
+                                 warn=True)
                     return
                 if not current:
                     current = [Info("(nothing here)", lambda: "")]
@@ -386,7 +416,8 @@ class UI:
                     t0 = time.monotonic()
                     try:
                         cache[idx] = item.value() or ""
-                    except Exception:
+                    except Exception as e:
+                        _bad_value(e)
                         cache[idx] = "?"
                     cost += time.monotonic() - t0
                 val = cache[idx]
@@ -438,6 +469,7 @@ class UI:
             elif k == RIGHT:
                 item.step(self, +1)
             elif k == ENTER:
+                log.step(f"select {item.label}")
                 item.activate(self)
             elif k == BACK:
                 if back:
@@ -446,6 +478,7 @@ class UI:
                 n = int(k) - 1
                 if n < len(current) and isinstance(current[n], (Action, Submenu)):
                     sel = n
+                    log.step(f"select {current[n].label}")
                     current[n].activate(self)
 
     def wrap(self, text, width):
@@ -467,8 +500,10 @@ class UI:
             out.append(line)
         return out
 
-    def pager(self, title, text, hints="up/down:scroll  Esc:back"):
-        top, full = 0, True
+    def pager(self, title, text, hints="up/down:scroll  Esc:back", end=False):
+        """Scrollable text. end=True opens at the bottom (for logs: newest last)."""
+        log.step(f"pager {title}")
+        top, full = (1 << 30 if end else 0), True
         while True:
             h, w = self.size
             lines = self.wrap(text, w - 2) if isinstance(text, str) else list(text)
@@ -494,6 +529,9 @@ class UI:
                 return
 
     def message(self, title, text, warn=False):
+        if warn:      # an error shown to the user: log it (with the exception, if handling one)
+            log.warning(title, text)
+        log.step(f"message {title}")
         h, w = self.size
         lines = self.wrap(text, w - 2)
         if len(lines) > h - 3:
@@ -506,6 +544,7 @@ class UI:
             pass
 
     def confirm(self, title, text, default=False):
+        log.step(f"confirm {title}")
         choice, full = (0 if default else 1), True
         while True:
             h, w = self.size
@@ -530,6 +569,7 @@ class UI:
 
     def input(self, title, prompt, initial="", password=False, allow_empty=False):
         """Single-line text entry. Returns the string, or None if cancelled."""
+        log.step(f"input {title}")      # never what is typed: it may be a password
         buf = list(initial)
         pos, full = len(buf), True
         try:
@@ -581,6 +621,7 @@ class UI:
 
     def choose(self, title, options, current=0, hints="Enter:pick  /:filter  Esc:back"):
         """Pick from a list of strings (with / to filter). Returns the index or None."""
+        log.step(f"choose {title}")
         flt = ""
         sel, top, full = current, 0, True
         while True:
@@ -648,17 +689,20 @@ class UI:
             old = signal.signal(signal.SIGINT, _sit_out)
         except ValueError:     # not the main thread
             old = None
+        log.step(f"run {cmd if isinstance(cmd, str) else ' '.join(map(str, cmd))}"[:200])
         try:
-            try:
-                code = subprocess.call(cmd, shell=isinstance(cmd, str))
-            except OSError as e:
-                print(e)
-                code = 1
-            if pause:
-                input(f"\n[exit {code}] press Enter to return ")
+            with log.terminal_stderr():    # the command's errors belong on the screen it uses
+                try:
+                    code = subprocess.call(cmd, shell=isinstance(cmd, str))
+                except OSError as e:
+                    print(e)
+                    code = 1
+                if pause:
+                    input(f"\n[exit {code}] press Enter to return ")
         finally:
             if old is not None:
                 signal.signal(signal.SIGINT, old)
+        log.info(f"ran {cmd!r}: exit {code}"[:300])
         curses.reset_prog_mode()
         # ncurses resumes on the first update and resets the palette (terminfo oc) as it does,
         # so: resume onto a blank screen, then load our palette. The next frame draws the rest.
@@ -670,12 +714,23 @@ class UI:
 
 
 def run(main):
-    """Run main(ui) inside curses, or headless when CZERO_KEYS is set (see czero-preview)."""
+    """Run main(ui) inside curses, or headless when CZERO_KEYS is set (see czero-preview).
+    The app's log (czero.log) starts here, if `vibe` hasn't started it already."""
     if os.environ.get("CZERO_KEYS") is not None:
         return _run_headless(main)
+    log.start()
     locale.setlocale(locale.LC_ALL, "")
+
+    def inside(scr):
+        ui = UI(scr)
+        try:
+            return main(ui)
+        except Exception as e:     # log it while its screen is still up; it then ends the app
+            log.crashed(e)
+            raise
+
     try:
-        return curses.wrapper(lambda scr: main(UI(scr)))
+        return curses.wrapper(inside)
     finally:
         _clear_terminal()      # clear first: a palette reset over the last frame would flash it
         _reset_palette()

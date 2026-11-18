@@ -27,6 +27,7 @@ it, and it shows up in the launcher immediately. Keep that loop fast and simple.
 | Path | What |
 |---|---|
 | `~/.local/share/czero/apps/*.py` | **The user's apps. Create and edit apps here.** |
+| `~/.local/share/czero/logs/<app>.log` | **Each app's log** (every app has one, automatically): each run's start and end, crashes and handled errors with traceback, the screen the user saw and their last steps, stderr of commands the app ran. Newest at the end. Settings logs here too; firstboot in `/var/log/czero/`. |
 | `/opt/czero/apps/*.py` | System apps (settings, firstboot). Good examples; don't edit without asking. |
 | `/opt/czero/lib/czero/` | The `czero` package: `tui` (UI kit), `board`, `audio`, `battery`, `imu`, `status`, `apps`. Read the docstrings. |
 | `vibe` | Launcher (it opens on the screen at boot). `vibe <name>` runs an app; `vibe --list` lists them. `vibe export <name>` packs apps into one shareable `.pyz` file; `vibe import <file>` installs one. |
@@ -43,6 +44,15 @@ procedure. In short:
 3. Run `czero-preview <name> <keys...>` to see each screen. Check that everything fits 53x14,
    that no value shows `?` or an error, and that Esc/q exits.
 4. Tell the user it's ready: they open it from the `vibe` menu or run `vibe <name>`.
+
+**When the user reports a bug** ("ir crashed", "the scan shows an error", "it does nothing"),
+**read the app's log first**: the last run is at the end of `~/.local/share/czero/logs/<app>.log`
+(read the end of the file, not all of it). Copying text on this device is hard, so never ask the
+user to paste an error: the traceback, the screen and the steps before it are in the log. If the
+log has nothing useful, reproduce it with `czero-preview`, then add `logging` calls (see the
+skill) where the app swallows errors. A run with no end line was killed or is still going:
+`pgrep -af <app>` shows if it's running, and `journalctl -k --since today | grep -i "out of memory"`
+shows out-of-memory kills (512 MB is tight).
 
 `czero-preview` runs the app for real, so actions really happen. Only the screen and keys are
 simulated. For root apps it needs `--root`, and the user is asked first.

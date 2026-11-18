@@ -12,7 +12,8 @@ Modules
     i2c       dependency-free I2C helper
     tui       curses UI kit sized for the 320x170 screen
     theme     colour themes (RGB palettes) used by tui; Settings > Display > Theme
-    apps      find apps and the command that runs them
+    apps      find apps and the command that runs them (python3 -m czero.apps APP.py)
+    log       every app's own log: ~/.local/share/czero/logs/<app>.log
     launcher  the vibe launcher
     share     app packs: export apps to one file, import them on another device
 
@@ -29,4 +30,4 @@ __all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i
 
 # Kit version, YYYY.MM.DD. App packs carry the kit to devices without czero-os and only replace
 # an older copy there, so bump this whenever the kit changes.
-__version__ = "2026.11.17.2"
+__version__ = "2026.11.17.4"

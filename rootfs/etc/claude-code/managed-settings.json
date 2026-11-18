@@ -6,7 +6,13 @@
       "Bash(python3 -m py_compile *)",
       "Bash(czero-ctl info*)",
       "Bash(czero-ctl battery)",
-      "Bash(czero-ctl battery --json)"
+      "Bash(czero-ctl battery --json)",
+      "Read(~/.local/share/czero/logs/**)",
+      "Read(//var/log/czero/**)",
+      "Bash(pgrep*)",
+      "Bash(ps*)",
+      "Bash(free*)",
+      "Bash(journalctl*)"
     ],
     "ask": [
       "Bash(czero-preview --root *)"

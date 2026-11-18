@@ -12,7 +12,7 @@ import time  # noqa: E402
 
 sys.path.insert(0, "/opt/czero/lib")
 
-from czero import audio, board, console, theme, tui  # noqa: E402
+from czero import audio, board, console, log, theme, tui  # noqa: E402
 from czero.tui import Action, Choice, Info, Slider, Submenu, Toggle, sh  # noqa: E402
 
 CONSOLE_SETUP = "/etc/default/console-setup"
@@ -409,10 +409,42 @@ def set_autologin(on):
         open(AUTOLOGIN_OFF, "w").write("tty1 asks for a password (Settings > System)\n")
 
 
+def logs_page(ui):
+    """Each app's log (czero.log): newest first, opened at the end. Claude reads the same files."""
+    items = []
+    for name, path, mtime, size in log.logs():
+        items.append(Action(name, lambda p=path, n=name: ui.pager(f"{n} log", log.tail(p) or "(empty)",
+                                                                  end=True),
+                            detail=f"{ago(mtime)}  {max(1, size // 1024)} KB"))
+    if not items:
+        return [Info("No app logs yet", lambda: "")]
+    items.append(Action("Clear all logs", lambda: clear_logs(ui)))
+    items.append(Info("Folder", lambda: re.sub(r"^/home/[^/]+", "~", log.log_dir())))
+    return items
+
+
+def clear_logs(ui):
+    if not ui.confirm("App logs", "Empty every app's log?"):
+        return
+    for _, path, _, _ in log.logs():
+        for p in (path, path + ".1"):
+            if os.path.isfile(p) and not os.path.islink(p):
+                open(p, "w").close()
+
+
+def ago(t):
+    s = max(0, time.time() - t)
+    for unit, n in (("d", 86400), ("h", 3600), ("min", 60)):
+        if s >= n:
+            return f"{int(s // n)} {unit} ago"
+    return "just now"
+
+
 def system_page(ui):
     return [
         Toggle("Log in automatically (next boot)", lambda: not os.path.exists(AUTOLOGIN_OFF),
                set_autologin),
+        Submenu("App logs", logs_page, detail=lambda: str(len(log.logs()))),
         Action("Update software (apt)", lambda: ui.shell(
             "apt-get update && apt-get -y full-upgrade && apt-get -y autoremove", "system update")),
         Info("Disk free", lambda: sh("df -h / | awk 'NR==2{print $4\" of \"$2}'")),

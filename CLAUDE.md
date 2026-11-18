@@ -25,7 +25,16 @@ and the context behind them.
 - **Apps use only Python 3 stdlib and curses**, with one file per app. App metadata is module
   constants: `TITLE`, `DESCRIPTION`, `ROOT`, `HIDDEN`. The shared kit lives in
   `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console, mirror, theme,
-  apps, launcher, share).
+  apps, launcher, share, log).
+- **Every app keeps its own log** (`czero/log.py`): `~/.local/share/czero/logs/<app>.log`. The
+  owner asked for this on 2026-11-17: bugs get fixed on the device by asking Claude, and copying
+  text off the small screen is hard.
+  - `tui.run` starts the log. `vibe` runs apps through `python3 -m czero.apps APP.py`, so syntax
+    and import errors are logged too.
+  - It records runs, crashes, `ui.guard` errors, warning dialogs shown inside an `except` (with
+    the traceback), failed menu values, the screen and recent steps, and stderr.
+  - Existing apps get all this with no edits. Keep it working when you change `tui`, `apps` or
+    the launcher. Never log typed text: it may be a password.
 - **The `vibe` command is the launcher.** `/usr/local/bin/vibe` only wraps `czero/launcher.py`.
   It was called `czero` until 2026-11-17. The OS, the kit, the paths and `czero-ctl` /
   `czero-preview` keep the czero name.

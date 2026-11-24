@@ -2,6 +2,8 @@
 """czerod — CardputerZero hardware daemon (runs as root, czerod.service).
 
   * key LEDs      follow keyd layers (shift / fn / sym) via `keyd listen`
+  * lock          holding Tab toggles keyd's "locked" layer (every key does nothing): the
+                  screen goes off with it and comes back when Tab is held again
   * power switch  GPIO6 falling = switched off -> sync, read-only remount, power off
   * battery       gauge profile check at start, status every 30 s, low-battery shutdown
   * headphones    route the mic to headset/onboard when the jack changes
@@ -10,6 +12,8 @@
                   while the console is on HDMI only: then the LCD stays dark)
   * hdmi          watch the HDMI hot-plug pin, so a cable change is acted on in about a
                   second instead of at vc4's ~10 s poll (czero.console.watch_hotplug)
+  * wifi          stay on the most preferred saved network in range, fall back to
+                  xfinitywifi and sign in to it (czero.wifi.Roamer, czero.portal)
 Status for UIs goes to /run/czero/status.json (czero.status.read()).
 """
 import os
@@ -26,8 +30,10 @@ sys.path.insert(0, "/opt/czero/lib")
 from czero import board, console, status  # noqa: E402
 
 LOG_LOCK = threading.Lock()
-STATE = {"battery": None, "layers": [], "locked": [], "headphones": None}
+STATE = {"battery": None, "layers": [], "locked": [], "headphones": None, "screen_locked": False}
 STATE_LOCK = threading.Lock()
+SCREEN_LOCKED = threading.Event()   # hold Tab: keys ignored (by keyd) and the screen off
+WOKE = threading.Event()            # the lock ended: screen_timeout restarts its idle timer
 
 
 def log(msg):
@@ -75,6 +81,7 @@ def key_leds():
     So a "+" that arrives while the layer is already active is the lock, and the lock
     ends when the activations drop back to zero."""
     count, locked, shown = {}, set(), {}
+    screen_lock(False)    # a new keyd (or listener) starts with no layer active
     proc = subprocess.Popen(["keyd", "listen"], stdout=subprocess.PIPE, text=True)
     try:
         for line in proc.stdout:
@@ -82,6 +89,9 @@ def key_leds():
             if len(line) < 2 or line[0] not in "+-":
                 continue
             layer = line[1:]
+            if layer == "locked":
+                screen_lock(line[0] == "+")
+                continue
             if layer not in LED_FOR_LAYER:
                 continue
             n = count.get(layer, 0)
@@ -104,6 +114,30 @@ def key_leds():
             publish(layers=sorted(l for l, c in count.items() if c), locked=sorted(locked))
     finally:
         proc.kill()
+
+
+def screen_lock(on):
+    """Hold Tab: keyd's "locked" layer maps every key of the keyboard to nothing, and this
+    turns the screen off with it (LCD backlight, and HDMI to sleep if it is in use). Holding
+    Tab again ends the layer, and the screen comes back as it was."""
+    if on == SCREEN_LOCKED.is_set():
+        return
+    try:
+        if on:
+            SCREEN_LOCKED.set()
+            board.set_brightness(0, persist=False)
+            console.hdmi_sleep(True)
+            log("[lock] locked: screen off, keys ignored until Tab is held again")
+        else:
+            SCREEN_LOCKED.clear()
+            WOKE.set()
+            console.hdmi_sleep(False)
+            if console.lcd_in_use():
+                board.set_brightness(board.load_state()["brightness"], persist=False)
+            log("[lock] unlocked")
+    except OSError as e:
+        log(f"[lock] {e}")
+    publish(screen_locked=on)
 
 
 # power switch -------------------------------------------------------------------
@@ -288,10 +322,13 @@ def screen_timeout():
             if any(EVENT.unpack_from(data, i)[2] == EV_KEY
                    for i in range(0, len(data) - EVENT.size + 1, EVENT.size)):
                 last_input = time.monotonic()
-                if dark:
+                if dark and not SCREEN_LOCKED.is_set():     # locked: only Tab held wakes it
                     dark = False
                     if console.lcd_in_use():
                         board.set_brightness(board.load_state()["brightness"], persist=False)
+        if WOKE.is_set():           # unlocked: the screen is on again, count idle time anew
+            WOKE.clear()
+            dark, last_input = False, time.monotonic()
         minutes = board.load_state().get("screen_timeout", 5) or 0
         if not dark and minutes and time.monotonic() - last_input > minutes * 60:
             dark = True
@@ -306,6 +343,37 @@ def hdmi_hotplug():
         time.sleep(3600)
 
 
+def wifi_manager():
+    """Roamer.step() when NetworkManager reports a change (`nmcli monitor`), else when it asks."""
+    import shutil
+    if not shutil.which("nmcli"):
+        log("[wifi] no nmcli: not managing Wi-Fi")
+        while True:
+            time.sleep(3600)
+    from czero import portal, wifi
+    wake = threading.Event()
+
+    def watch():
+        p = subprocess.Popen(["nmcli", "monitor"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True)
+        for _ in p.stdout:          # "wlan0: disconnected", "Connectivity is now 'portal'", ...
+            wake.set()
+        p.wait()
+
+    forever("wifi-watch", watch, delay=30)
+    roamer = wifi.Roamer(log, sign_in=portal.XfinitySigner(log))
+    while True:
+        try:
+            wait = roamer.step()
+        except Exception as e:      # NM restarting, odd nmcli output: never leave this loop
+            log(f"[wifi] {type(e).__name__}: {e}")   # (a restart would start a second watcher)
+            wait = 60
+        wake.wait(wait)
+        if wake.is_set():
+            time.sleep(3)           # let a burst of changes settle before looking
+            wake.clear()
+
+
 def main():
     log("czerod starting")
     publish()
@@ -315,6 +383,7 @@ def main():
     forever("audio", headphones, delay=10)
     forever("screen", screen_timeout)
     forever("hdmi", hdmi_hotplug)
+    forever("wifi", wifi_manager, delay=30)
     while True:
         time.sleep(3600)
 

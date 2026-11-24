@@ -27,7 +27,26 @@ SYSTEM_LIB = "/opt/czero/lib"
 LIB_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
+_meta_cache = {}    # path -> ((st_mtime_ns, st_size), meta): files are re-parsed only when they change
+
+
 def read_meta(path):
+    """Metadata of one app file, cached per path while its mtime and size stay the same."""
+    try:
+        st = os.stat(path)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        _meta_cache.pop(path, None)
+        return _read_meta(path)
+    hit = _meta_cache.get(path)
+    if hit and hit[0] == sig:
+        return dict(hit[1])
+    meta = _read_meta(path)
+    _meta_cache[path] = (sig, meta)
+    return dict(meta)
+
+
+def _read_meta(path):
     meta = {"name": os.path.splitext(os.path.basename(path))[0], "path": path}
     meta.update(TITLE=meta["name"].replace("_", " ").capitalize(), DESCRIPTION="", ROOT=False, HIDDEN=False)
     try:
@@ -50,7 +69,7 @@ def read_meta(path):
 
 
 def discover():
-    found = {}
+    found, seen = {}, set()
     for d in APP_DIRS:
         try:
             names = sorted(os.listdir(d))
@@ -59,7 +78,10 @@ def discover():
         for fn in names:
             if fn.endswith(".py") and not fn.startswith("_"):
                 m = read_meta(os.path.join(d, fn))
+                seen.add(m["path"])
                 found[m["name"]] = m
+    for path in [p for p in _meta_cache if p not in seen]:    # forget apps that are gone
+        del _meta_cache[path]
     return found
 
 
@@ -79,13 +101,26 @@ def command(meta, preserve_env=("TERM", "LANG")):
     return cmd
 
 
+def _stop_on_sigterm(signum, frame):
+    """SIGTERM (Home, i.e. holding Esc, or shutdown) ends the app the way an exception would:
+    its finally blocks run, curses gives the screen back and the log gets its end line."""
+    import signal
+    from . import log
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)      # once: don't cut the cleanup short
+    log.ended("stopped by SIGTERM (Home, or the system shutting down)")
+    raise SystemExit(128 + signum)
+
+
 def run_file(path, args=()):
     """Run an app file as __main__, as `python3 APP.py` would, but with its log started first."""
     import runpy
+    import signal
     from . import log
     path = os.path.abspath(path)
     name = os.path.splitext(os.path.basename(path))[0]
     log.start(name, args)
+    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
     sys.argv = [path] + list(args)
     sys.path[0] = os.path.dirname(path)      # so the app can import its _helper modules
     try:

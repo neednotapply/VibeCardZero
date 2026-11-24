@@ -170,9 +170,12 @@ def init(log=print):
         # LCD and keyboard/USB-hub resets released first (they also have pull-ups)
         io.set_output(ioe.LCD_RST, 1)
         io.set_output(ioe.KB_HUB_RST, 1)
-        # backlight: pin low as GPIO (as M5's launcher does), then 20 kHz PWM on channel 4
-        io.set_output(ioe.BL_PWM, 0)
-        io.set_pwm_frequency(20000)
+        # backlight: pin low as GPIO (as M5's launcher does), then 20 kHz PWM on channel 4.
+        # Already running (the initramfs lit it for the boot banner, czero.splash): only the
+        # brightness, so the screen doesn't flicker.
+        if not (io.get_pwm(ioe.PWM_BACKLIGHT) > 0 and io.pwm_frequency() == 20000):
+            io.set_output(ioe.BL_PWM, 0)
+            io.set_pwm_frequency(20000)
         io.set_pwm(ioe.PWM_BACKLIGHT, max(MIN_BRIGHTNESS, state["brightness"]) / 100)
         log(f"M5IOE1 rev 0x{rev:02x} hw 0x{io.hw_version():02x}, backlight {state['brightness']}%")
         try:

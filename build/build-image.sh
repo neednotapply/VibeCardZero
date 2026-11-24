@@ -27,7 +27,7 @@ LOG="$BUILD/logs/$NAME.log"
 
 PACKAGES=(
   keyd                 # Sym / Fn layers
-  fbset                # con2fbmap: console on LCD or HDMI
+  fbset                # fbset / con2fbmap for debugging (czero.console does its own ioctls)
   i2c-tools            # i2cdetect & friends
   util-linux-extra     # hwclock (RTC)
   alsa-utils           # amixer, aplay, arecord, speaker-test
@@ -106,6 +106,22 @@ in_chroot apt-get update
 in_chroot apt-get -y purge 'linux-image-rpi-2712' '~nlinux-image-.*-rpi-2712' || true
 in_chroot apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
 in_chroot apt-get -y install --no-install-recommends "${PACKAGES[@]}"
+
+log "Tailscale (Tailscale's own apt source, same as its install script)"
+# the subshell keeps os-release's NAME and VERSION away from this script's variables
+TS_CODENAME="$(. "$MNT/etc/os-release" && echo "${VERSION_CODENAME:-}")"
+[ -n "$TS_CODENAME" ] || { echo "no VERSION_CODENAME in os-release" >&2; exit 1; }
+mkdir -p "$MNT/usr/share/keyrings" "$MNT/etc/apt/sources.list.d"
+curl -fsSL --retry 3 "https://pkgs.tailscale.com/stable/debian/$TS_CODENAME.noarmor.gpg" \
+  -o "$MNT/usr/share/keyrings/tailscale-archive-keyring.gpg"
+curl -fsSL --retry 3 "https://pkgs.tailscale.com/stable/debian/$TS_CODENAME.tailscale-keyring.list" \
+  -o "$MNT/etc/apt/sources.list.d/tailscale.list"
+chmod 644 "$MNT/usr/share/keyrings/tailscale-archive-keyring.gpg" "$MNT/etc/apt/sources.list.d/tailscale.list"
+in_chroot apt-get update
+# The keyring package is only a Recommends, but it keeps the signing key current: without it a
+# key rotation would break apt-get update, and with it every system update. The script installs it.
+in_chroot apt-get -y install --no-install-recommends tailscale tailscale-archive-keyring
+
 in_chroot apt-get -y autoremove --purge
 
 # apt keeps the image's original kernel next to the upgraded one; only the newest boots
@@ -123,7 +139,9 @@ echo "kernel: $KVERS"
 log "czero-os files"
 rsync -rlt --chmod=D755,F644 "$ROOT/rootfs/" "$MNT/"
 chmod 755 "$MNT"/usr/local/bin/* "$MNT"/usr/local/sbin/* \
-          "$MNT"/usr/lib/systemd/system-shutdown/czero.shutdown "$MNT"/opt/czero/apps/*.py
+          "$MNT"/usr/lib/systemd/system-shutdown/czero.shutdown "$MNT"/opt/czero/apps/*.py \
+          "$MNT"/etc/initramfs-tools/hooks/czero-splash \
+          "$MNT"/etc/initramfs-tools/scripts/local-bottom/czero-splash
 cp "$ROOT/README.md" "$MNT/opt/czero/README.md"
 # Debian ships keyd as keyd.rvaiya; give it its usual name
 [ -e "$MNT/usr/bin/keyd" ] || ln -sf /usr/bin/keyd.rvaiya "$MNT/usr/local/bin/keyd"
@@ -157,6 +175,9 @@ done
 ls "$MNT"/lib/modules/*/updates/dkms/ 2>/dev/null || { echo "audio driver was not built"; exit 1; }
 in_chroot dkms status
 
+log "Initramfs (early boot banner: LCD driver, its firmware, the picture)"
+in_chroot update-initramfs -u -k "$KVERS"
+
 log "Boot configuration"
 CFG="$MNT/boot/firmware/config.txt"
 sed -i -e 's/^#dtparam=i2c_arm=on/dtparam=i2c_arm=on/' \
@@ -188,8 +209,11 @@ if [ -n "${CZERO_TIMEZONE:-}" ]; then
   echo "$CZERO_TIMEZONE" > "$MNT/etc/timezone"
 fi
 
-in_chroot systemctl enable czero-early.service czerod.service czero-firstboot.service keyd.service
+in_chroot systemctl enable czero-early.service czero-splash.service czerod.service czero-firstboot.service keyd.service
 in_chroot systemctl mask userconfig.service
+# The tailscale deb enables its daemon. It does nothing until signed in and idles at about 25 MB of a
+# 512 MB device, so Settings > Network > Tailscale enables it at sign-in instead.
+in_chroot systemctl disable tailscaled.service
 in_chroot systemctl list-unit-files 'czero*' keyd.service userconfig.service --no-pager || true
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,8 @@
       "Bash(czero-ctl info*)",
       "Bash(czero-ctl battery)",
       "Bash(czero-ctl battery --json)",
+      "Bash(czero-ctl wifi list)",
+      "Bash(czero-ctl wifi check)",
       "Read(~/.local/share/czero/logs/**)",
       "Read(//var/log/czero/**)",
       "Bash(pgrep*)",

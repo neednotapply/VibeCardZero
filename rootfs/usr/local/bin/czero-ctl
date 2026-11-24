@@ -13,6 +13,13 @@
   czero-ctl hat-mode gpio|usb          EXT HAT_P0/P1: GPIO26/23 or USB hub port 4
   czero-ctl mic-standard ctia|omtp     headset mic wiring
   czero-ctl console lcd|hdmi|mirror    where the console is shown (apply: re-apply)
+  czero-ctl home                       back to the launcher (what holding Esc does)
+  czero-ctl wifi list                  saved Wi-Fi networks, most preferred first
+  czero-ctl wifi import FILE|-         add networks: a bundle (tools/wifi-export.py), an
+                                       Android phone's list, or Windows profile XML
+  czero-ctl wifi xfinity on|off        xfinitywifi as the network of last resort
+  czero-ctl wifi check                 online, offline, or the sign-in page in the way
+  czero-ctl wifi sign-in               sign in to xfinitywifi's page now (with the saved ID)
   czero-ctl battery [--json] [--configure]
   czero-ctl imu [--json] [--watch]
   czero-ctl ioe-dump                   raw M5IOE1 registers
@@ -101,6 +108,45 @@ def cmd_console(a):
     print(fb or "no framebuffer yet")
 
 
+def cmd_home(_):
+    import syslog
+    from czero import home
+    result = home.go_home()
+    print(f"home: {result}")
+    syslog.openlog("czero-home")      # keyd drops the output of the commands it runs
+    syslog.syslog(result)
+
+
+def cmd_wifi(a):
+    from czero import portal, wifi
+    if a.action == "list":
+        for n in sorted(wifi.saved(), key=lambda n: (-n["priority"], n["name"].lower())):
+            print(f"{'*' if n['active'] else ' '} {wifi.preference_name(n['priority']):11} "
+                  f"{'auto  ' if n['auto'] else 'manual'} {wifi.security_name(n['security']):10} {n['name']}")
+    elif a.action == "import":
+        if not a.arg:
+            sys.exit("czero-ctl: wifi import needs a file, or - for standard input")
+        text = sys.stdin.read() if a.arg == "-" else open(a.arg, encoding="utf-8-sig").read()
+        print(wifi.report_text(wifi.import_networks(wifi.parse(text))))
+    elif a.action == "xfinity":
+        if a.arg not in ("on", "off"):
+            sys.exit("czero-ctl: wifi xfinity on|off")
+        wifi.set_xfinity(a.arg == "on")
+        if a.arg == "on" and not wifi.account().get("password"):
+            print("Add the Xfinity ID and password in Settings > Network > Xfinity WiFi.")
+    elif a.action == "check":
+        print(portal.check())
+    elif a.action == "sign-in":
+        state = portal.check()
+        if state in ("online", "offline"):
+            print(state)
+        else:
+            r = portal.sign_in_xfinity(state)
+            print(r.message)
+            if not r.ok:
+                sys.exit(1)
+
+
 def cmd_battery(a):
     from czero.battery import Battery
     with Battery() as b:
@@ -163,6 +209,12 @@ def main():
 
     s = sub.add_parser("console"); s.add_argument("target", choices=["lcd", "hdmi", "mirror", "apply"])
     s.set_defaults(fn=cmd_console)
+    sub.add_parser("home").set_defaults(fn=cmd_home)
+
+    s = sub.add_parser("wifi")
+    s.add_argument("action", choices=["list", "import", "xfinity", "check", "sign-in"])
+    s.add_argument("arg", nargs="?")
+    s.set_defaults(fn=cmd_wifi)
 
     s = sub.add_parser("battery")
     s.add_argument("--json", action="store_true")

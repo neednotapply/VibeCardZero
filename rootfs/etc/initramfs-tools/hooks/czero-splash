@@ -1,0 +1,20 @@
+#!/bin/sh
+# czero-os: what the early boot banner needs in the initramfs (scripts/local-bottom/czero-splash,
+# czero.splash): the LCD driver and its init sequence, the I2C bus to the M5IOE1 (backlight),
+# and the banner as the LCD's raw RGB565 frame. Rebuilt with the initramfs on every kernel
+# update, so the modules always match the kernel.
+# Nothing here may fail the initramfs build: a missing piece only means no early banner.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+
+[ -f /usr/lib/firmware/czero-lcd.bin ] && [ -f /usr/share/czero/splash.png ] || exit 0
+
+manual_add_modules i2c_bcm2835 i2c_dev spi_bcm2835 panel_mipi_dbi || true
+copy_file firmware /usr/lib/firmware/czero-lcd.bin || true
+mkdir -p "$DESTDIR/usr/share/czero"
+PYTHONPATH=/opt/czero/lib python3 -m czero.splash \
+    --lcd-raw "$DESTDIR/usr/share/czero/splash-320x170.rgb565" \
+    || echo "W: czero-splash: couldn't make the banner; no early boot banner" >&2
+exit 0

@@ -14,6 +14,14 @@ it, and it shows up in the launcher immediately. Keep that loop fast and simple.
 - **Keyboard:** small, with no plain arrow keys. czero apps navigate with **f/x** (or k/j) for
   up/down, **z/c** (or h/l) for left/right, **Enter/Space** to select, and **Esc/q/Backspace**
   for back. Sym and Fn are layers: tap once for one key, tap twice to lock. Arrows are Fn+F/Z/X/C.
+  **Holding Esc is Home**: it ends the app in front (this Claude session too) with SIGTERM and
+  shows the launcher. **Holding Tab is Lock**: screen off, every key ignored until Tab is held
+  again. Taps of Esc and Tab arrive when the key is released.
+- **One app at a time.** When an app ends (Esc, Home, crash), the launcher ends every process it
+  left behind, detached ones included (setsid, double fork): it is their child subreaper. So
+  an app can't leave a player, server or download running after it closes; don't design one
+  that needs to. Something that truly must keep running belongs in a systemd unit (ask first).
+  Ctrl+Z can't suspend an app started from the launcher.
 - **Python 3.13 standard library + the `czero` package only.** There is no pip and no venv;
   don't add dependencies. Ask before installing apt packages.
 - **Hardware:** speaker, mic, headphone jack, backlight, key LEDs, battery gauge, RTC, IR rx/tx,
@@ -32,7 +40,9 @@ it, and it shows up in the launcher immediately. Keep that loop fast and simple.
 | `/opt/czero/lib/czero/` | The `czero` package: `tui` (UI kit), `board`, `audio`, `battery`, `imu`, `status`, `apps`. Read the docstrings. |
 | `vibe` | Launcher (it opens on the screen at boot). `vibe <name>` runs an app; `vibe --list` lists them. `vibe export <name>` packs apps into one shareable `.pyz` file; `vibe import <file>` installs one. |
 | `czero-preview` | Runs an app headlessly and prints its screens as text (see below). |
+| `/usr/share/czero/splash.png` | The boot banner, shown until the launcher's first screen (`czero.splash`). To change it, write an 8-bit RGB PNG, 320x170, there, then run `sudo update-initramfs -u` (the early copy lives in the initramfs). These are system files: ask first. |
 | `czero-ctl` | Hardware from the shell: `brightness 40`, `volume +5`, `battery`, `led fn blink`, `info`... (`--help`). |
+| Wi-Fi | NetworkManager, plus czerod: it moves to the most preferred saved network in range and falls back to xfinitywifi, signing in to its page (`czero.wifi`, `czero.portal`). `czero-ctl wifi list` / `wifi check` (online, offline or the sign-in page). Its steps: `journalctl -u czerod \| grep -E 'wifi\|portal'`. |
 
 ## How to work
 
@@ -54,6 +64,11 @@ skill) where the app swallows errors. A run with no end line was killed or is st
 `pgrep -af <app>` shows if it's running, and `journalctl -k --since today | grep -i "out of memory"`
 shows out-of-memory kills (512 MB is tight).
 
+**When Wi-Fi or the xfinitywifi sign-in misbehaves**, read czerod's log the same way:
+`journalctl -u czerod --since today | grep -E 'wifi|portal'`. Each sign-in step is there
+(page address, form field names, what it did). The sign-in code is `/opt/czero/lib/czero/portal.py`.
+Propose a fix from the log, but it's a system file: ask before editing it.
+
 `czero-preview` runs the app for real, so actions really happen. Only the screen and keys are
 simulated. For root apps it needs `--root`, and the user is asked first.
 
@@ -63,6 +78,12 @@ simulated. For root apps it needs `--root`, and the user is asked first.
   the user asks. Explain what you'll change first.
 - After a keyd config change: `sudo systemctl restart keyd`. **Never `keyd reload`: it crashes keyd.**
 - Never power off, reboot, or touch Wi-Fi/SSH settings without asking. The user may be connected over them.
+  The same goes for Tailscale (`tailscale`, `tailscaled`, Settings → Network → Tailscale): the
+  user's PC reaches this device through it when they're away from home. Reading
+  `tailscale status` is fine. Keep `--accept-dns=false`: Tailscale must not take over DNS, which
+  the Wi-Fi code relies on.
+- Never read or print saved passwords: `/etc/NetworkManager/system-connections/`,
+  `/etc/czero/xfinity.json` (the Xfinity ID and password).
 - Don't write the M5IOE1 I/O expander's PWR_EN (pin 13) or ADDR_SET (pin 6). Use `czero.board`
   helpers instead of raw registers.
 - Keep memory low: no big in-memory data, no long-running background processes unless that's

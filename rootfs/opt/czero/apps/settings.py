@@ -12,7 +12,7 @@ import time  # noqa: E402
 
 sys.path.insert(0, "/opt/czero/lib")
 
-from czero import audio, board, console, log, theme, tui  # noqa: E402
+from czero import audio, board, console, log, portal, theme, tui, wifi  # noqa: E402
 from czero.tui import Action, Choice, Info, Slider, Submenu, Toggle, sh  # noqa: E402
 
 CONSOLE_SETUP = "/etc/default/console-setup"
@@ -124,8 +124,7 @@ def sound_page(ui):
 
 
 # network ------------------------------------------------------------------------
-def nm_fields(line):
-    return [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+nm_fields = wifi.fields
 
 
 def wifi_on():
@@ -138,6 +137,14 @@ def wifi_ssid():
         if f[0] == "yes":
             return f[1]
     return "not connected"
+
+
+INTERNET = {"full": "yes", "portal": "sign-in page", "limited": "no (network only)",
+            "none": "no", "unknown": "not checked"}
+
+
+def internet():
+    return INTERNET.get(wifi.connectivity(), wifi.connectivity())
 
 
 def wifi_country():
@@ -178,10 +185,19 @@ def wifi_connect(ui):
     if not nets:
         return ui.message("Wi-Fi", "No networks found.")
     order = sorted(nets, key=lambda s: -nets[s][0])
-    i = ui.choose("Pick a network", [f"{nets[s][0]:3d}% {'*' if nets[s][1] else ' '} {s}" for s in order])
+    known = {n["ssid"]: n for n in wifi.saved(max_age=0)}
+    i = ui.choose("Pick a network", [f"{nets[s][0]:3d}% {'+' if s.encode() in known else '*' if nets[s][1] else ' '} {s}"
+                                     for s in order])
     if i is None:
         return
     ssid = order[i]
+    saved_net = known.get(ssid.encode())
+    if saved_net:          # use the saved password (and settings) instead of asking again
+        ui.busy("Wi-Fi", f"Connecting to {ssid}...")
+        ok, out = wifi.connect(saved_net["uuid"])
+        if ok:
+            wifi.mark_manual(saved_net["uuid"])
+        return ui.message("Wi-Fi", "Connected." if ok else f"Couldn't connect: {out}", warn=not ok)
     cmd = ["nmcli", "dev", "wifi", "connect", ssid]
     if nets[ssid][1] and nets[ssid][1] != "--":
         psk = ui.input("Wi-Fi password", f"Password for {ssid}:", password=True)
@@ -190,17 +206,120 @@ def wifi_connect(ui):
         cmd += ["password", psk]
     ui.busy("Wi-Fi", f"Connecting to {ssid}...")
     out = sh(cmd, timeout=60)
+    cur = wifi.active()
+    if cur and cur["ssid"] == ssid.encode():
+        wifi.mark_manual(cur["uuid"])       # picked by hand: czerod won't move off it
     ui.message("Wi-Fi", out or "done")
 
 
-def wifi_forget(ui):
-    names = [nm_fields(l)[0] for l in sh(["nmcli", "-t", "-f", "NAME,TYPE", "connection"]).splitlines()
-             if nm_fields(l)[1:2] == ["802-11-wireless"]]
-    if not names:
-        return ui.message("Wi-Fi", "No saved networks.")
-    i = ui.choose("Forget which network?", names)
-    if i is not None and ui.confirm("Forget", f"Forget {names[i]}?"):
-        sh(["nmcli", "connection", "delete", "id", names[i]])
+def saved_networks_page(ui):
+    nets = sorted(wifi.saved(), key=lambda n: (-n["priority"], n["name"].lower()))
+    if not nets:
+        return [Info("No saved networks yet", lambda: "")]
+
+    def detail(n):
+        return lambda: (("on, " if n["active"] else "") + wifi.preference_name(n["priority"])
+                        + ("" if n["auto"] else ", by hand"))
+    return [Submenu(n["name"], lambda ui, uid=n["uuid"]: network_item_page(ui, uid), detail=detail(n))
+            for n in nets]
+
+
+def network_item_page(ui, uid):
+    if not wifi.find(uid):
+        return [Info("Forgotten", lambda: "")]
+
+    def get(key):
+        return lambda: (wifi.find(uid) or {}).get(key)
+    items = [Info("Network name", lambda: wifi.ssid_text(get("ssid")() or b"")),
+             Info("Security", lambda: wifi.security_name(get("security")())),
+             Info("Connected", lambda: "yes" if get("active")() else "no")]
+    if uid == wifi.XFINITY_UUID:
+        items.append(Info("Preference", lambda: "last resort (see Xfinity WiFi)"))
+    else:
+        items.append(Choice("Preference", wifi.PREFERENCES,
+                            lambda: wifi.nearest_preference(get("priority")() or 0),
+                            lambda p: wifi.set_preference(uid, p)))
+    items += [Toggle("Join by itself", get("auto"), lambda v: wifi.set_auto(uid, v)),
+              Action("Connect now", lambda: connect_saved(ui, uid)),
+              Action("Forget", lambda: forget_network(ui, uid))]
+    return items
+
+
+def connect_saved(ui, uid):
+    n = wifi.find(uid)
+    ui.busy("Wi-Fi", f"Connecting to {n['name']}...")
+    ok, msg = wifi.connect(uid)
+    if ok:
+        wifi.mark_manual(uid)
+    ui.message("Wi-Fi", "Connected." if ok else f"Couldn't connect: {msg}", warn=not ok)
+
+
+def forget_network(ui, uid):
+    n = wifi.find(uid)
+    if n and ui.confirm("Forget", f"Forget {n['name']}? Its password is deleted from the Cardputer."):
+        wifi.forget(uid)
+
+
+XFINITY_HELP = """When no saved network is in range, the Cardputer joins xfinitywifi, Xfinity's open hotspot network, and fills in its sign-in page with your Xfinity ID, the way the Xfinity app does on a phone.
+
+Xfinity remembers a device by its hardware address once it has signed in, so later joins usually go straight through. The Cardputer always uses its own fixed address on xfinitywifi for that reason.
+
+Your password is only sent over HTTPS to Xfinity's or Comcast's own servers, so a fake "xfinitywifi" hotspot can't collect it. A wrong password stops the sign-ins until you change it here, so the account doesn't get locked.
+
+The secure "XFINITY" network isn't used: hotspots broadcast it on 5 GHz, which this radio doesn't have.
+
+Each sign-in step is in czerod's log: journalctl -u czerod | grep portal"""
+
+
+def set_xfinity(ui, on):
+    if on and not wifi.account().get("password"):
+        if not (set_xfinity_user(ui) and set_xfinity_password(ui)):
+            return
+    ui.busy("Xfinity WiFi")
+    wifi.set_xfinity(on)
+
+
+def set_xfinity_user(ui):
+    user = ui.input("Xfinity ID", "Your Xfinity ID (email, phone number or username):",
+                    wifi.account().get("user", ""))
+    if user:
+        wifi.save_account(user=user.strip())
+    return bool(user)
+
+
+def set_xfinity_password(ui):
+    pw = ui.input("Xfinity password", "Password for your Xfinity ID:", password=True)
+    if pw:
+        wifi.save_account(password=pw)
+    return bool(pw)
+
+
+def xfinity_sign_in_now(ui):
+    if not (wifi.account().get("user") and wifi.account().get("password")):
+        return ui.message("Xfinity WiFi", "Add your Xfinity ID and password first.")
+    ui.busy("Xfinity WiFi", "Checking for a sign-in page...")
+    state = portal.check()
+    if state == "online":
+        return ui.message("Xfinity WiFi", "Already online: nothing to sign in to.")
+    if state == "offline":
+        return ui.message("Xfinity WiFi", "No network answers. Join xfinitywifi first.")
+    ui.busy("Xfinity WiFi", "Signing in...")
+    r = portal.sign_in_xfinity(state, log=log.info)
+    ui.message("Xfinity WiFi", "Signed in." if r.ok else f"Couldn't sign in: {r.message}.",
+               warn=not r.ok)
+
+
+def xfinity_page(ui):
+    acct = wifi.account
+    return [
+        Toggle("Use as last resort", wifi.xfinity_enabled, lambda v: set_xfinity(ui, v)),
+        Action("Xfinity ID", lambda: set_xfinity_user(ui), detail=lambda: acct().get("user") or "not set"),
+        Action("Password", lambda: set_xfinity_password(ui),
+               detail=lambda: "saved" if acct().get("password") else "not set"),
+        Info("Last sign-in", portal.status_text),
+        Action("Sign in now", lambda: xfinity_sign_in_now(ui)),
+        Action("How it works", lambda: ui.pager("Xfinity WiFi", XFINITY_HELP)),
+    ]
 
 
 def bt_powered():
@@ -220,6 +339,233 @@ def set_ssh(on):
     sh(["systemctl", "enable" if on else "disable", "--now", "ssh"], check=True)
 
 
+TAILSCALE_HELP = """Tailscale is a private network between your own devices. Signed in with the same account as your PC, "ssh cardputer" and copying files work from anywhere, whatever Wi-Fi the Cardputer is on.
+
+It leaves the Cardputer's DNS alone, so saved networks and the Xfinity sign-in work as before.
+
+While on, it uses about 25 MB of memory. Turn it off if you never use it.
+
+Sign in shows a link: open it on your phone and sign in with the same account as your PC."""
+
+TAILSCALE_BIN = "/usr/bin/tailscale"
+TAILSCALE_SOCK = "/run/tailscale/tailscaled.sock"
+TAILSCALE_URL = re.compile(r"https://login\.tailscale\.com/a/\S+")    # not .../admin/machines
+_ts_cache = [0.0, None]
+
+
+def tailscale_status(fresh=False):
+    """One `tailscale status --json` call, kept for 2 s so one menu refresh costs one call.
+    Returns {} when the daemon isn't running or its answer can't be read."""
+    import json
+    if not fresh and time.time() - _ts_cache[0] < 2 and _ts_cache[1] is not None:
+        return _ts_cache[1]
+    data = {}
+    if os.path.exists(TAILSCALE_SOCK):
+        try:
+            data = json.loads(sh([TAILSCALE_BIN, "status", "--json"], timeout=5) or "{}")
+            data = data if isinstance(data, dict) else {}
+        except Exception:
+            data = {}
+    _ts_cache[:] = [time.time(), data]
+    return data
+
+
+def tailscale_state():
+    return tailscale_status().get("BackendState", "")
+
+
+def tailscale_has_login(st):
+    return bool(st.get("Self")) and st.get("BackendState") != "NeedsLogin"
+
+
+def tailscale_text():
+    st = tailscale_status()
+    if not st:
+        return "off"
+    state = st.get("BackendState", "")
+    if state == "Running":
+        name = ((st.get("Self") or {}).get("DNSName") or "").split(".")[0]
+        return f"on, as {name}" if name else "on"
+    return {"NeedsLogin": "signed out", "NeedsMachineAuth": "waiting for approval",
+            "Stopped": "paused", "Starting": "connecting"}.get(state, "starting")
+
+
+def tailscale_address():
+    st = tailscale_status()
+    if st.get("BackendState") != "Running":
+        return "none"
+    ips = (st.get("Self") or {}).get("TailscaleIPs") or []
+    return ips[0] if ips else "none"
+
+
+def tailscale_enabled():
+    return sh(["systemctl", "is-enabled", "tailscaled"]) == "enabled"
+
+
+def tailscale_power(on):
+    sh(["systemctl", "enable" if on else "disable", "--now", "tailscaled"], check=True)
+    _ts_cache[0] = 0.0
+
+
+def set_tailscale(ui, on):
+    if not on and tailscale_enabled() and not ui.confirm(
+            "Tailscale", "Turn Tailscale off? SSH over Tailscale will drop."):
+        return
+    tailscale_power(on)
+
+
+def tailscale_retry_command(lines):
+    """`tailscale up` refuses to change settings unless every non-default flag is repeated, and
+    prints the full command on a later line. Returns that command as a list, DNS left alone,
+    or None when there is no such error (or it only offers --reset, which is never used)."""
+    import shlex
+    if "non-default flags" not in " ".join(" ".join(lines).split()):
+        return None
+    start = next((i for i, ln in enumerate(lines) if "non-default" in ln or "mentioning" in ln), 0)
+    for ln in lines[start:]:
+        if ln.strip().startswith("tailscale up"):
+            try:
+                cmd = shlex.split(ln)
+            except ValueError:
+                return None
+            if cmd[:2] != ["tailscale", "up"] or "--reset" in cmd:
+                return None
+            cmd = [a for a in cmd[2:] if not a.startswith("--accept-dns")]
+            return [TAILSCALE_BIN, "up", "--accept-dns=false"] + cmd
+    return None
+
+
+def tailscale_run_up(cmd, wait=25):
+    """Run `tailscale up`, watching its stderr for the sign-in link. Stops at the link, at
+    Running, or after `wait` seconds, then ends the process: the backend keeps the login
+    pending without it. Returns (url, stderr lines, exit code or None if we ended it)."""
+    import queue
+    import subprocess
+    import threading
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace")
+    lines_q = queue.Queue()
+
+    def pump():
+        for line in proc.stdout:    # stderr is merged in: up prints the link there
+            lines_q.put(line)
+        lines_q.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    lines, url, end, last = [], None, time.time() + wait, time.time()
+    while time.time() < end:
+        try:
+            line = lines_q.get(timeout=1)
+        except queue.Empty:
+            line = ""
+        if line is None:    # stderr closed: the process is ending
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
+            break
+        if line.strip():
+            lines.append(line.rstrip())
+            m = TAILSCALE_URL.search(line)
+            if m:
+                url = m.group(0)
+                break
+        if time.time() - last >= 3:
+            last = time.time()
+            if tailscale_status(fresh=True).get("BackendState") == "Running":
+                break
+    code = proc.poll()
+    if code is None:
+        proc.terminate()
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    else:
+        try:    # it ended by itself: take what it still wrote
+            while True:
+                line = lines_q.get(timeout=0.5)
+                if line is None:
+                    break
+                if line.strip():
+                    lines.append(line.rstrip())
+        except queue.Empty:
+            pass
+    return url, lines, code
+
+
+def tailscale_sign_in(ui):
+    import curses
+    ui.busy("Tailscale", "Starting...")
+    st = tailscale_status(fresh=True)
+    if st.get("BackendState") == "Running":
+        return ui.message("Tailscale", "Already connected.")
+    if st.get("BackendState") == "NeedsMachineAuth":
+        return ui.message("Tailscale", "An admin has to approve this Cardputer under Machines in "
+                          "Tailscale's admin console.")
+    had_login = tailscale_has_login(st)
+    tailscale_power(True)
+    for _ in range(10):    # the daemon needs a moment before it answers
+        if tailscale_status(fresh=True):
+            break
+        time.sleep(1)
+    ui.busy("Tailscale", "Connecting..." if had_login else "Asking for a sign-in link...")
+    url, lines, code = tailscale_run_up([TAILSCALE_BIN, "up", "--accept-dns=false"])
+    if code not in (None, 0) and not url:
+        retry = tailscale_retry_command(lines)
+        if retry:
+            url, lines, code = tailscale_run_up(retry)
+    st = tailscale_status(fresh=True)
+    state = st.get("BackendState")
+    if state == "Running":
+        return ui.message("Tailscale", "Connected.")
+    if state == "NeedsMachineAuth":
+        return ui.message("Tailscale", "Signed in. An admin has to approve this Cardputer under "
+                          "Machines in Tailscale's admin console.")
+    url = url or st.get("AuthURL")
+    if url:
+        if not ui.headless:
+            curses.flushinp()    # a key pressed during the wait must not dismiss the link
+        return ui.message("Tailscale", f"On your phone, open this link and sign in with the same "
+                          f"account as your PC:\n{url}")
+    if code not in (None, 0):
+        err = " ".join(" ".join(lines).split()).replace("Error: ", "")[:200]
+        return ui.message("Tailscale", f"Couldn't start: {err or 'exit ' + str(code)}", warn=True)
+    if had_login or tailscale_has_login(st):
+        return ui.message("Tailscale", "Still connecting. Status changes once it's up.")
+    ui.message("Tailscale", "No sign-in link came back. Try again in a moment.", warn=True)
+
+
+def tailscale_sign_out(ui):
+    if not ui.confirm("Tailscale", "Sign out? SSH over Tailscale drops until you sign in again."):
+        return
+    ui.busy("Tailscale", "Signing out...")
+    sh([TAILSCALE_BIN, "logout"], check=True, timeout=20)
+    _ts_cache[0] = 0.0
+    if ui.confirm("Tailscale", "Signed out. Turn Tailscale off too, to free its memory?"):
+        tailscale_power(False)
+
+
+def tailscale_page(ui):
+    if not os.path.exists(TAILSCALE_BIN):
+        return [Info("Tailscale", lambda: "not installed"),
+                Action("How it works", lambda: ui.pager("Tailscale", TAILSCALE_HELP))]
+    st = tailscale_status()     # the 2 s cache: sign in and out read fresh, then this follows
+    items = [
+        Info("Status", tailscale_text),
+        Info("Address", tailscale_address),
+        Toggle("On", tailscale_enabled, lambda v: set_tailscale(ui, v)),
+    ]
+    if st.get("BackendState") != "Running":
+        items.append(Action("Connect" if tailscale_has_login(st) else "Sign in",
+                            lambda: tailscale_sign_in(ui)))
+    if tailscale_has_login(st):
+        items.append(Action("Sign out", lambda: tailscale_sign_out(ui)))
+    items.append(Action("How it works", lambda: ui.pager("Tailscale", TAILSCALE_HELP)))
+    return items
+
+
 def set_hostname(ui):
     name = ui.input("Hostname", "Network name for this Cardputer (letters, digits, -):", sh("hostname"))
     if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", name):
@@ -233,13 +579,18 @@ def network_page(ui):
     return [
         Toggle("Wi-Fi", wifi_on, lambda v: sh(["nmcli", "radio", "wifi", "on" if v else "off"])),
         Info("Network", wifi_ssid),
+        Info("Internet", internet),
         Info("IP address", lambda: sh(["hostname", "-I"]).split(" ")[0] or "none"),
         Action("Connect to Wi-Fi...", lambda: wifi_connect(ui)),
-        Action("Forget a network...", lambda: wifi_forget(ui)),
+        Submenu("Saved networks", saved_networks_page, detail=lambda: str(len(wifi.saved()))),
+        Submenu("Xfinity WiFi", xfinity_page,
+                detail=lambda: "last resort" if wifi.xfinity_enabled() else "off"),
         Action("Wi-Fi country", lambda: set_wifi_country(ui), detail=wifi_country),
         Toggle("Bluetooth", bt_powered, set_bt),
         Action("Pair Bluetooth device (bluetoothctl)", lambda: ui.shell(["bluetoothctl"], pause=False)),
         Toggle("SSH server", ssh_on, set_ssh),
+        Submenu("Tailscale", tailscale_page,
+                detail=lambda: tailscale_text() if os.path.exists(TAILSCALE_BIN) else "not installed"),
         Action("Hostname", lambda: set_hostname(ui), detail=lambda: sh("hostname")),
         Action("Full network editor (nmtui)", lambda: ui.shell(["nmtui"], pause=False)),
     ]
@@ -478,7 +829,7 @@ def main(ui):
         Submenu("Date & time", time_page),
         Submenu("System", system_page),
         Action("Share apps", lambda: share_apps(ui), detail=">"),
-    ], hints="Enter:open  1-8:jump  Esc:quit")
+    ], hints="Enter:open  Esc:quit")
 
 
 if __name__ == "__main__":

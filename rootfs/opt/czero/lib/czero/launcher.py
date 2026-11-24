@@ -16,15 +16,20 @@ Optional constants at the top of the file, read without importing it:
 Use `from czero import tui` for the UI kit and `czero.board`, `czero.audio`, ... for hardware.
 See an app's screens without the LCD: czero-preview <app> [keys...]
 
-In the menu, Enter or 1-9 runs an app. Ctrl+C or "Shell" leaves the launcher for the command
-line (type vibe to come back). Esc, q and Backspace do nothing on this screen, so a stray key
+In the menu, Enter runs an app. Ctrl+C or "Shell" leaves the launcher for the command
+line (type vibe, or hold Esc, to come back). Holding Esc anywhere closes the app in front and
+comes back here (czero.home). Esc, q and Backspace do nothing on this screen, so a stray key
 can't drop you out of it. Settings > Share apps exports and imports app packs (see czero.share);
 where there is no Settings app (a pack installed on M5's OS), the menu has Share apps itself.
 Apps run through `python3 -m czero.apps`, which starts their log (czero.log); if one crashes,
 the launcher says so and where its log is.
+
+One app at a time (czero.home): the launcher adopts whatever an app detaches, and when the app
+ends it ends everything the app left running. Ctrl+Z doesn't park an app or the launcher.
 """
 import os
 import sys
+import time
 
 from .apps import command, discover
 
@@ -54,10 +59,18 @@ def main(argv=None):
 def run_app(ui, meta):
     """Run an app from the menu. If it crashes, say so: otherwise the menu just comes back and
     the error is lost. Every app keeps a log (czero.log), which Claude can read to fix it."""
+    from . import home, log
+    home.reap()
+    started = time.time()
     code = ui.shell(command(meta), pause=False)
+    left = home.end_leftovers()     # one app at a time: nothing it started keeps running
+    if left:
+        log.info(f"{meta['name']} left processes running; ended them ({left})")
     if code in (0, 130, -2):        # fine, or stopped with Ctrl+C
         return
-    from . import log
+    if home.stopped_by_home(started):
+        log.info(f"{meta['name']} closed by Home (held Esc), exit {code}")
+        return
     why = log.last_crash(meta["name"])
     ui.message(f"{meta['TITLE']} stopped",
                (f"It crashed: {why[:160]}" if why else f"It stopped with an error (exit {code}).")
@@ -66,8 +79,16 @@ def run_app(ui, meta):
                warn=True)
 
 
+def _no_suspend(signum, frame):
+    """Ctrl+Z at the launcher: nothing to suspend to (a handler, not SIG_IGN, so apps start
+    with the default)."""
+
+
 def menu():
-    from . import tui
+    import signal
+    from . import home, tui
+    home.become_subreaper()
+    signal.signal(signal.SIGTSTP, _no_suspend)
 
     def share_page(ui):
         from . import share
@@ -76,7 +97,7 @@ def menu():
     def build(ui):
         items = []
         apps = discover()
-        for m in sorted(apps.values(), key=lambda m: (m["name"] != "settings", m["TITLE"].lower())):
+        for m in sorted(apps.values(), key=lambda m: m["TITLE"].lower()):    # alphabetical
             if not m["HIDDEN"]:
                 items.append(tui.Action(m["TITLE"], lambda m=m: run_app(ui, m)))
         if "settings" not in apps:   # Share apps lives in Settings; without it (a pack on M5's OS), here
@@ -86,7 +107,7 @@ def menu():
 
     try:
         tui.run(lambda ui: ui.menu("vibe", lambda: build(ui), back=False,
-                                   hints="Enter:run  1-9:quick  Ctrl+C:shell"))
+                                   hints="Enter:run  Ctrl+C:shell"))
     except KeyboardInterrupt:    # Ctrl+C is how you leave the launcher: no traceback
         pass
     return 0

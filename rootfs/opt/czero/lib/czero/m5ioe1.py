@@ -60,7 +60,9 @@ HAT_5V = 12      # EXT header 5 V output + EXT 3V3 (level shifters)
 PWR_EN = 13      # soft-power latch: never drive from Linux
 NUM_PINS = 14
 
-# PWM channel index (0-3 = PWM1-PWM4) -> pin
+# PWM channel index (0-3 = PWM1-PWM4) -> pin. The CardputerZero firmware keeps PWM1-3 for its
+# key LED modes (czero.board.set_key_led): it ignores writes to their registers, even with the
+# pin set as an output, so the key LEDs can't be dimmed. Only the backlight takes PWM.
 PWM_CHANNEL_PIN = {0: LED_FN, 1: LED_SHIFT, 2: LED_SYM, 3: BL_PWM}
 PWM_BACKLIGHT = 3
 

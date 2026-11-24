@@ -15,5 +15,12 @@ if [ -n "$user" ] && [ ! -e /var/lib/czero/autologin.off ]; then
         *) exec /sbin/agetty --autologin "$user" --noreset --noclear "$tty" "$term" ;;
     esac
 fi
+# A login prompt must be seen: if the boot banner (czero.splash) still covers the screen, wipe
+# the boot text off this console and bring it to the front. (The launcher does that itself
+# once its first screen is drawn.)
+if [ "$(cat /sys/class/tty/tty0/active 2>/dev/null)" = tty8 ]; then
+    printf '\033[H\033[2J' > "/dev/$tty"
+    chvt "${tty#tty}"
+fi
 # Debian's stock getty@.service line
 exec /sbin/agetty -o '-- \u' --noreset --noclear "$tty" "$term"

@@ -11,7 +11,7 @@ actions change the system: Claude Code asks the user before running those.
 
 Keys (space separated):
   enter esc space tab up down left right bksp del pgup pgdn home end
-  wait        no key for 1 s (wait:5 = 5 s): time passes, menus refresh
+  wait        no key for 1 s (wait:5 = 5 s): time passes; wait:3 lets a menu refresh
   text:abc    types "abc" literally (use for words that clash with key names)
   anything else types its characters: "xx" = x, x;  "3" = 3
 Remember the nav keys: f/k up, x/j down, z/h left, c/l right, Esc/q back.

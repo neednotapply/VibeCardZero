@@ -14,6 +14,11 @@ vc4 only creates its framebuffer once a monitor has been connected, and keeps it
 monitor is unplugged, so "connected" is read from the DRM connector instead. udev re-applies
 the choice when a framebuffer appears or a monitor is plugged in or out (90-czero.rules).
 
+Sometimes the firmware leaves a boot framebuffer (simplefb) as fb0. It holds the consoles
+until vc4 loads and removes it. fbcon then lets go of the consoles altogether: the LCD stayed
+black while the device ran (2026-11-19). So _map talks to the target framebuffer itself (the
+con2fbmap tool only opens /dev/fb0) and binds fbcon again when it was let go.
+
 Unplugging never changes the saved choice: with no monitor the console is on the LCD (never a
 blind device), and plugging back in restores the choice (mirror, HDMI...). vc4 only notices a
 cable change at its ~10 s connector poll, which felt broken, so czerod watches the HDMI
@@ -31,6 +36,7 @@ from . import board
 
 TTYS = range(1, 7)
 MODES = ("lcd", "hdmi", "mirror")
+FBIOGET_CON2FBMAP, FBIOPUT_CON2FBMAP = 0x460F, 0x4610   # struct fb_con2fbmap {u32 console, fb}
 RUN_DIR = "/run/czero"
 ACTIVE = os.path.join(RUN_DIR, "console")      # what apply() last set up: lcd / hdmi / mirror
 MIRROR_UNIT = "czero-mirror.service"
@@ -45,6 +51,9 @@ def framebuffers():
             dev = os.path.realpath(os.path.join(path, "device"))
         except OSError:
             continue
+        driver = _sysfs(name, "name")
+        if driver == "simple" or driver.startswith("simpledrm"):
+            continue            # the firmware's boot framebuffer, gone once vc4 loads
         if "/spi" in dev:
             found.setdefault("lcd", name)
         else:
@@ -142,6 +151,14 @@ def _apply(target):
     return fb
 
 
+def hdmi_sleep(off):
+    """Put the HDMI monitor to sleep (off=True) or wake it, if the console uses it right now
+    (screen lock). The LCD has its own switch: its backlight."""
+    fb = framebuffers().get("hdmi")
+    if fb and active() in ("hdmi", "mirror") and hdmi_connected():
+        _blank(fb, off)
+
+
 def set_target(target):
     if target not in MODES:
         raise ValueError("console target is 'lcd', 'hdmi' or 'mirror'")
@@ -221,23 +238,56 @@ def _sysfs(fb, attr):
         return ""
 
 
-def _mapped_to():
-    """The framebuffer number tty1 is drawn on, or None."""
+def _con2fb(fd, tty, num=None):
+    """The framebuffer number `tty` is drawn on (num=None), or move it to framebuffer `num`.
+    fd is any open framebuffer."""
     try:
-        out = subprocess.run(["con2fbmap", "1"], capture_output=True, text=True, timeout=5).stdout
-        return out.split()[-1]
-    except (OSError, subprocess.SubprocessError, IndexError):
-        return None
+        if num is None:
+            req = struct.pack("II", tty, 0)
+            return struct.unpack("II", fcntl.ioctl(fd, FBIOGET_CON2FBMAP, req))[1]
+        fcntl.ioctl(fd, FBIOPUT_CON2FBMAP, struct.pack("II", tty, num))
+    except OSError:
+        pass
+    return None
+
+
+def _fbcon_bind_path():
+    """sysfs bind switch of the framebuffer console driver (fbcon), or None."""
+    for path in glob.glob("/sys/class/vtconsole/vtcon*"):
+        try:
+            if "frame buffer" in open(path + "/name").read():
+                return path + "/bind"
+        except OSError:
+            pass
+    return None
 
 
 def _map(fb):
-    num = fb[2:]
-    if _mapped_to() == num:
+    """Draw every console on `fb`."""
+    num = int(fb[2:])
+    bind = _fbcon_bind_path()
+    try:
+        bound = not bind or open(bind).read().strip() == "1"
+        fd = os.open(f"/dev/{fb}", os.O_RDWR)
+    except OSError:
         return
-    _clear(fb)          # no leftovers in the margins fbcon doesn't draw
-    for tty in TTYS:
-        subprocess.run(["con2fbmap", str(tty), num], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if bound and _con2fb(fd, 1) == num:
+            return
+        _clear(fb)          # no leftovers in the margins fbcon doesn't draw
+        for tty in TTYS:
+            _con2fb(fd, tty, num)
+    finally:
+        os.close(fd)
+    if not bound:
+        # fbcon let go of the consoles (their framebuffer went away) and a framebuffer that
+        # registers later doesn't take them back. Binding does; it also resets their font.
+        try:
+            with open(bind, "w") as f:
+                f.write("1")
+        except OSError:
+            return
+        _systemctl("restart", "--no-block", "console-setup.service")
 
 
 def _clear(fb):

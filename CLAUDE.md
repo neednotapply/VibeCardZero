@@ -16,9 +16,75 @@ and the context behind them.
     `/usr/local/sbin/vibe-getty`. Settings > System turns that off via
     `/var/lib/czero/autologin.off`.
   - `/etc/profile.d/vibe.sh` opens `vibe` at the first prompt on tty1, once `~/.profile` has run.
+  - **A boot banner hides the boot text** (the owner asked for it on 2026-11-22, with their
+    tartan picture, `art/splash-source.webp`, and then asked for it much earlier). It lives on
+    tty8: while tty8 is in front, the kernel and systemd messages on tty1 stay unseen.
+    - Stage 1, the initramfs, about 4 s into boot (`scripts/local-bottom/czero-splash`). The
+      real system only loads the LCD driver about 17 s in, so the initramfs carries it, its
+      firmware and the banner as raw RGB565 (`hooks/czero-splash`). Right after the root
+      filesystem is mounted, it brings tty8 to the front and sets up the M5IOE1 as
+      `board.init` does. Then it loads the driver, draws, unblanks, and turns the backlight on
+      at the saved brightness. `board.init` later leaves a running backlight alone, so there is
+      no flicker. `dmesg | grep czero-splash` shows each step.
+    - Stage 2, `czero-splash.service` (`czero.splash`), once systemd starts units, about 11 s
+      in. Systemd's generators take 4 s, most of it cloud-init's. The service puts tty8 in
+      graphics mode, so fbcon draws nothing, and redraws `/usr/share/czero/splash.png` on tty1's
+      framebuffer whenever that changes or gets drawn over.
+    - A framebuffer must be unblanked once drawn. fbcon would normally switch the panel on, but
+      not in graphics mode. The first version left the LCD dark until the launcher, which made
+      the banner only flash.
+    - The initramfs has to be rebuilt when the picture or these pieces change.
+      `tools/push-to-device.sh` does it when their checksum changes; the build and
+      `refresh-image.sh` always do.
+    - Loading the LCD driver early makes it DRM card0 and vc4 card1. Find cards by connector or
+      driver, never by number.
+    - The kernel won't switch away from a console in graphics mode unless a process manages it
+      (`VT_PROCESS`). So the banner manages tty8 and agrees to every switch. The first try used
+      plain graphics mode, and the device stayed stuck on the banner.
+    - Handover: `tui` draws its first screen on tty1 behind the banner, then switches to it
+      (`splash.handover()` in `UI.key`), so the launcher appears with no text in between.
+      vibe-getty switches for a login prompt, vibe.sh when the launcher ends early, and Home
+      always does. All of them go by tty8 being in front, so they work if only stage 1 ran.
+      The banner gives up after 120 s, and stops for emergency mode and shutdown.
+    - It holds tty1 open. getty@tty1 deallocates its console on start when it can, and a
+      console reallocated behind tty8 would take tty8's font instead of Terminus 6x12.
   - The launcher's main screen ignores Esc, q and Backspace (`ui.menu(back=False)`). Only Ctrl+C
     or its Shell item leave it. `ui.shell` sits out SIGINT while a command runs, so Ctrl+C in an
     app (or in Claude) never takes the launcher down with it.
+  - The keys carry hold legends, and the owner asked for them to be honoured (2026-11-20).
+    Both use keyd `timeout(..., 700, ...)`, so a tap of Esc or Tab is sent on release.
+    - **Hold Esc = Home.** keyd runs `czero-ctl home` (`czero.home`, which logs to the
+      journal as `czero-home`). It acts only on the foreground job of tty1, not on jobs
+      suspended with Ctrl+Z.
+    - Home from the launcher ends the open app: SIGTERM, deepest processes first, and
+      SIGKILL after 1.5 s. `czero.apps` turns SIGTERM into SystemExit, so curses cleans up
+      and the log gets its end line. The launcher reads `/run/czero/home` and doesn't report
+      the app as crashed.
+    - Home from the shell ends its command, then interrupts the prompt. The shell's
+      `__vibe_home` (profile.d) then opens the launcher.
+    - Home stops only the app's processes that are still on a terminal. Detached ones
+      (setsid, like YouTube Music's mpv) are left to the app's own `finally`, then to the
+      launcher's cleanup. That way YouTube Music can quit mpv and save its queue first.
+    - **Hold Tab = Lock.** keyd toggles a `[locked]` layer that maps all 46 keys to `noop`.
+      czerod sees `+locked` / `-locked` in `keyd listen`, then turns the backlight off (HDMI
+      to sleep) and back on.
+    - A new `keyd listen` connection replays the active layers, so czerod stays in sync
+      after a restart. keyd's key name is `leftcontrol`, not `leftctrl`.
+  - Menus don't number their items, and digits do nothing in them (the owner, 2026-11-22: lists
+    had grown past 9). A list longer than the screen shows ▲/▼ at its edges (`ui.scroll_marks`;
+    Terminus draws them as its ↑/↓ glyphs) and its position on the bottom bar (`frame(more=)`).
+  - **One app at a time** (the owner, 2026-11-20: "this machine is rather weak").
+    - The launcher is a child subreaper (`prctl`), so whatever an app detaches is
+      re-parented to it.
+    - After every app, `home.end_leftovers()` ends everything still below the launcher.
+      Root leftovers are ended through `sudo -n kill`.
+    - `ui.shell` runs commands as the terminal's foreground job in their own process group.
+      A stop (Ctrl+Z, or ncurses' SIGTSTP handler) is answered with SIGCONT.
+    - The launcher's menu has a no-op SIGTSTP handler.
+    - Before this, Ctrl+Z in Claude froze the app and the launcher together. A second
+      launcher was then running in front, and the suspended Claude held about 190 MB of swap.
+    - YouTube Music (device-only app) lost its "Keep playing after exit" setting and now
+      always quits mpv on exit. The old file is backed up as `ytmusic.py.orig-20261120`.
 - **Keep the kernel stock and upgradable.** Use mainline drivers plus device-tree overlays, and do
   the rest through DKMS or userspace Python. Never pin the kernel or copy `.ko` files into
   `/lib/modules/<ver>/extra`. That is what M5's image does, and it is why its `apt upgrade` breaks.
@@ -88,8 +154,21 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
 
 **Dev loop on a running device:** `tools/push-to-device.sh` (from Git Bash) copies `rootfs/` to the
 Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't need to rebuild the image.
-- The SSH host alias is `cardputer` (`vibecard.local`, user `neednotapply`, key `~/.ssh/cardputer_ed25519`).
-  The owner renamed the device from `cardputer` to `vibecard` on 2026-11-17.
+- The SSH host alias is `cardputer` (user `neednotapply`, key `~/.ssh/cardputer_ed25519`). It goes
+  over Tailscale, so it reaches the device at home or away (set up 2026-11-23, when the owner was
+  away with it and SD-card copies were the only other way in).
+  - The alias uses the MagicDNS name `vibecard`, with `HostKeyAlias vibecard.local`. Git Bash can't
+    resolve `.local` names, and the host key is filed under that old name.
+  - On the device it runs with `--accept-dns=false`, so it leaves the Wi-Fi Roamer's and the
+    hotspot portal's DNS alone. tailscaled uses about 26 MB of RAM.
+  - The owner's unit got it by hand, from Tailscale's install script. New images have it from
+    the same apt source, with tailscaled off until **Settings → Network → Tailscale** signs in.
+    `refresh-image.sh` never runs apt, so it doesn't add Tailscale to an older image, and
+    `verify-image.sh` fails on such an image until there's a full build.
+  - On the PC it is Tailscale for Windows. A first try inside WSL never finished signing in: its
+    replies from the control server came back empty.
+  - scp works over it too.
+  - The owner renamed the device from `cardputer` to `vibecard` on 2026-11-17.
 - The owner chose passwordless sudo on the device: `/etc/sudoers.d/010_czero-nopasswd`.
 - Overlays, panel firmware and DKMS sources still need `refresh-image.sh`, or a manual install plus a reboot.
 
@@ -124,6 +203,11 @@ M5IOE1 rules:
 - The backlight is PWM channel 3 at 20 kHz.
 - Write READY (0xB0) only when REV (0x02) reads 0x5A.
 - Never drive PWR_EN (pin 13) or ADDR_SET (pin 6).
+- The key LEDs can't be dimmed (tested 2026-11-19, firmware 0x01). The firmware drives them as
+  plain GPIO through its mode registers 0xBD-0xBF: off, on, blink or fast blink.
+  - It ignores writes to PWM1-3, the LED pins' channels, even with the pin set as an output.
+  - 0xBC reads 7 and is read-only.
+  - Dimming in software would mean hundreds of I2C writes a second on the keyboard's bus.
 
 Upstream references:
 - M5's BSP: github.com/m5stack/m5stack-linux-dtoverlays
@@ -172,6 +256,15 @@ Working on hardware:
 Fixed after the first boot:
 - `/etc/asound.conf` needs `defaults.pcm.!card`. Without the `!`, ALSA rejects the file and every audio tool fails.
 - Boot and kernel messages printed over the TUI; it now repaints fully on each new screen.
+- Black LCD at boot, with the device otherwise fine (2026-11-19, no monitor attached).
+  - The firmware can leave its boot framebuffer (simplefb, 720x480) as fb0, so the LCD is fb1.
+  - vc4 removes fb0 when it loads, about 16 s into boot, and fbcon then drops every console
+    to its dummy driver. A framebuffer that registers later doesn't take them back.
+  - If the udev console move runs after that, the `con2fbmap` tool can't help: it only opens
+    /dev/fb0. `czero.console` now does the ioctls on the target framebuffer and binds fbcon
+    again (`/sys/class/vtconsole/*/bind`).
+  - A rebind resets the console font, so it also restarts console-setup. udev re-applies on
+    framebuffer removal too.
 - Menus re-ran every status command on each keypress; values are now cached.
   - Moving the selection went from 0.4–0.75 s to 2 ms.
   - Settings pages read state files instead of running `timedatectl`, `hwclock` or `raspi-config`.
@@ -184,14 +277,51 @@ Fixed after the first boot:
   `-0001:0001:57446152`. That line must come before `0001:0001`, because the first matching line
   wins. If the fingerprint changes, keyd just grabs the receiver again; the keyboard can't be lost.
 
+Networking (2026-11-18):
+- The owner wants the device online wherever possible: it's what the VibeOS needs.
+- `czero.wifi` covers saved networks, imports, preferences and the `Roamer` that czerod
+  runs. NetworkManager never leaves a working connection for a better one, so the Roamer
+  does that.
+- New networks are written as keyfiles (0600) and loaded with `nmcli connection load`, so
+  passwords never go on a command line. The keyfile writer was checked against NM 1.52's
+  own parser (`nmcli --offline`).
+- Networks come over once, with `tools/wifi-export.py` on the PC. The owner asked for a
+  one-time import, not a page on the device that a phone opens.
+  - Windows: wlanapi (`WlanGetProfile` with the plaintext-key flag, no admin needed), in
+    memory. `netsh wlan export` lost one of the owner's 26 profiles to a file-name clash.
+  - Android (`--phone`): Android grants its ADB shell user READ_WIFI_CREDENTIAL, so no root.
+    The tool builds `tools/android/WifiDump.java` with javac and d8, runs it once with
+    `app_process` and deletes it. It calls `IWifiManager.getPrivilegedConfiguredNetworks`
+    by reflection, filling the arguments in by type, since those change between versions.
+  - Android 12+ keeps one entry per security type, plus WPA3 / OWE "auto-upgrade" twins;
+    `wifi.from_android` merges them into one network per name.
+  - Done on 2026-11-18: phone first (105 added), then the PC (14 more). There are 121
+    networks now; `saved()` takes about 0.36 s, nearly all of it nmcli.
+- The owner's phone is a Pixel 6a (Android 17), on ADB over Wi-Fi.
+- Xfinity: the owner's phone signs in to the open `xfinitywifi` page, and Xfinity
+  remembers a device by its MAC. So the fallback profile pins
+  `cloned-mac-address=permanent`, and `czero.portal` fills in the page.
+  - The password goes only over verified HTTPS to xfinity.com / comcast.net / comcast.com.
+  - A CAPTCHA is never answered.
+  - A rejected password stops sign-ins until the ID or password is changed, so the
+    account isn't locked.
+  - The real portal's pages are unknown: the engine is generic (sign-in link, two-step
+    ID then password, auto-submit pass-along forms) and logs each step to czerod's
+    journal, so the first real hotspot visit may need a fix from that log.
+  - The secure `XFINITY` SSID (802.1X) is skipped: reports say it's 5 GHz only, and the
+    CM0 radio is 2.4 GHz only (checked with `iw list`: channels 1-11, 12-14 off for the
+    US).
+
 Open questions:
 - BQ27220 AveragePower reads about 10x lower than V×I.
 
 Still unverified:
+- moving between saved networks, and the xfinitywifi sign-in. The owner hasn't entered
+  an Xfinity ID yet.
 - the headset mic (Line 2);
 - the power switch;
 - USB OTG;
-- HDMI plugged in at boot (vc4 may then take fb0, before czero-early moves the console).
+- HDMI plugged in at boot.
 
 Known gaps:
 - The SR9900A USB Ethernet chip has no Linux driver.

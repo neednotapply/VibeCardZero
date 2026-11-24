@@ -19,8 +19,9 @@ Files starting with `_` are not listed, so use them for helper modules the app i
 4. Preview the screens and drive the app with keys:
    `czero-preview <name> <keys...>`
    Check every screen: nothing cut off at 53 columns, no `?`/`Error` values, Esc/q gets back
-   out. Fix and repeat. `wait` (1 s) or `wait:5` lets time pass, so live values and
-   menus refresh.
+   out. Fix and repeat. `wait` (1 s) or `wait:5` lets time pass, so live values update.
+   A menu refreshes only once it has been quiet for 1 s and its refresh is due (2 s or
+   more apart), so use `wait:3` to see a menu's values refresh.
 5. Tell the user in one or two lines what it does and how to open it (`vibe` menu or
    `vibe <name>`), plus any keys to know.
 
@@ -92,7 +93,10 @@ returns when the user presses Esc/q (`back=False` ignores them, so only an item 
 leaves). `items` is a list, or a callable returning one, which is re-evaluated
 after every Enter and on idle refresh. Item values are cached between refreshes, so slow
 getters are fine. A left/right step re-reads only that row; call `ui.invalidate()` in its
-setter if it changes other rows too. Digits 1-9 quick-pick Actions and Submenus.
+setter if it changes other rows too. Items aren't numbered, and digits do nothing in a menu.
+A list longer than the screen shows ▲/▼ at its edges and its position (5/12) on the bottom
+bar; `ui.choose` and `ui.pager` do the same. Drawing your own list? Call
+`ui.scroll_marks(top, rows, total)` after its rows, and pass `more="5/12"` to `ui.frame`.
 
 | Item | Use |
 |---|---|
@@ -174,6 +178,10 @@ while True:
   anything over about half a second.
 - **Be robust.** Wrap hardware and command calls so a missing device shows a message rather than
   a traceback; `ui.guard` and the menu items already do this. Every screen must exit with Esc or q.
+  Holding Esc (Home) ends the app with SIGTERM, which `czero.apps` turns into `SystemExit`:
+  `finally` blocks run and curses gives the screen back, so save state there or as you go.
+  One app at a time: when the app ends, the launcher ends everything it started, even with
+  `start_new_session=True`. Stop your own helpers (a player, a download) in `finally`.
   An error you catch and hide (`except: pass`, `return []`) never reaches the log: add
   `log.exception(...)` there.
 - **Don't `print()` while curses is running.** Use `ui.message` or `ui.put`.

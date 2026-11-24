@@ -17,13 +17,17 @@ Write an app in one file, no build step:
 Keys (the built-in keyboard has no plain arrow keys, so letters work too):
     up      f  k  (Fn+F)        left   z  h  (Fn+Z)       select  Enter / Space
     down    x  j  (Fn+X)        right  c  l  (Fn+C)       back    Esc / q / Backspace
-    page    Fn+L / Fn+M         filter lists with /       quick pick 1-9
+    page    Fn+L / Fn+M         filter lists with /
+
+A list longer than the screen shows ▲ / ▼ beside its first / last row when there is more
+above / below, and its position (5/12) at the right of the bottom bar.
 """
 import curses
 import json
 import locale
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -202,8 +206,11 @@ class UI:
     def __init__(self, scr, headless=False):
         self.scr = scr
         self.headless = headless
+        utf8 = (locale.getpreferredencoding(False) or "").lower().replace("-", "") == "utf8"
+        self._more_up, self._more_down = ("▲", "▼") if utf8 or headless else ("^", "v")
         self._garbled = True     # repaint everything on the first frame
         self._invalid = False    # set by invalidate(): the open menu re-reads every value
+        self._handover = not headless    # at the first key wait: from the boot banner (czero.splash)
         log.set_screen(self.screen_text)   # errors in the app's log show what was on screen
         scr.keypad(True)
         try:
@@ -310,7 +317,7 @@ class UI:
         parts.append(time.strftime("%H:%M"))
         return " ".join(parts) + " "
 
-    def frame(self, title, hints, full=False):
+    def frame(self, title, hints, full=False, more=""):
         """Start a new screen. full=True also repaints every cell on the next refresh, which
         wipes text that something else (kernel or boot messages, a child command) wrote to the
         tty behind curses' back. Widgets do that on their first draw; plain redraws stay cheap."""
@@ -320,9 +327,27 @@ class UI:
             self._garbled = False
         h, _ = self.size
         self.bar(0, " " + title, self.status_text())
-        self.bar(h - 1, " " + hints)
+        self.bar(h - 1, " " + hints, more + " " if more else "")
+
+    def scroll_marks(self, top, rows, total, sel_row=None):
+        """For a list that doesn't fit: ▲ beside the first row when there is more above, ▼ beside
+        the last when there is more below (call after drawing the rows). sel_row: the screen row
+        drawn highlighted, so its mark keeps the highlight."""
+        if total <= rows:
+            return
+        h, w = self.size
+        for y, show, mark in ((1, top > 0, self._more_up),
+                              (rows, top + rows < total, self._more_down)):
+            attr = self.SEL if y == sel_row else self.VAL
+            self.put(y, w - 1, mark if show else " ", attr | curses.A_BOLD)
 
     def key(self, timeout_ms=None, edit=False):
+        if self._handover:   # the first screen is drawn: take over from the boot banner
+            self._handover = False
+            from . import splash
+            if splash.covering():
+                self.scr.refresh()      # onto tty1 while the banner is still in front
+                splash.handover()
         log.check_size()     # cheap; keeps a runaway log in bounds
         self.scr.timeout(-1 if timeout_ms is None else timeout_ms)
         try:
@@ -373,18 +398,26 @@ class UI:
         back=False: then only an item (or Ctrl+C) can leave, as on the launcher's main screen.
 
         Item values (which may run commands or read hardware) are cached: moving the
-        selection only redraws. Values and the item list are refreshed after Enter, and
-        periodically while idle. The idle refresh backs off on pages with slow values so
-        they never eat the keyboard."""
-        sel, top = 0, 0
-        current, cache = [], {}
-        stale, full = True, True
-        next_refresh, cost = 0.0, 0.0
+        selection only redraws. The item list and values are refreshed after Enter, and
+        periodically once the keyboard has been quiet for a second (never in response to a
+        key). A refresh keeps the old values, marking them due: they are re-read as rows are
+        drawn, but within a moment of a key (SETTLE) or while a key is already waiting, a frame
+        draws the old value (or "" if there is none yet), so scrolling never waits on a slow
+        value; they are fetched once keys settle. The idle refresh backs off on pages with
+        slow values so they never eat the keyboard."""
+        QUIET = 1.0     # seconds without a key before the idle refresh may run
+        SETTLE = 0.25   # seconds after a key before due values are fetched (so scrolling never
+        #                 waits on a slow one); the item just stepped with Left/Right goes first
+        sel, top, stepped = 0, 0, None
+        current = []
+        cache = {}      # row index -> [label, value, due]; counts only while the label matches
+        stale, full, idle_refresh = True, True, False
+        next_refresh, cost, last_key = 0.0, 0.0, -1e9
         log.step(f"menu {title}")
         while True:
             if self._invalid:
                 stale, full, self._invalid = True, True, False
-            if stale or time.monotonic() >= next_refresh:
+            if stale or idle_refresh:
                 t0 = time.monotonic()
                 try:
                     current = items() if callable(items) else items
@@ -395,7 +428,9 @@ class UI:
                     return
                 if not current:
                     current = [Info("(nothing here)", lambda: "")]
-                cache, stale = {}, False
+                for ent in cache.values():
+                    ent[2] = True      # keep the old value to draw, but fetch a fresh one
+                stale = idle_refresh = False
                 cost = time.monotonic() - t0
                 refreshed = True
             else:
@@ -407,23 +442,36 @@ class UI:
                 top = sel
             elif sel >= top + rows:
                 top = sel - rows + 1
-            self.frame(title, hints, full=full)
+            more = f"{sel + 1}/{len(current)}" if len(current) > rows else ""
+            self.frame(title, hints, full=full, more=more)
             full = False
+            waiting = False     # a key is waiting: asked before each fetch (a select is cheap)
+            settling = not self.headless and time.monotonic() - last_key < SETTLE
+            skipped = fetched = False
             for i, item in enumerate(current[top: top + rows]):
                 idx = top + i
                 y = 1 + i
-                if idx not in cache:
-                    t0 = time.monotonic()
-                    try:
-                        cache[idx] = item.value() or ""
-                    except Exception as e:
-                        _bad_value(e)
-                        cache[idx] = "?"
-                    cost += time.monotonic() - t0
-                val = cache[idx]
                 label = item.label
-                if isinstance(item, (Action, Submenu)) and idx < 9:
-                    label = f"{idx + 1} {label}"
+                ent = cache.get(idx)
+                if ent is not None and ent[0] != label:
+                    ent = None
+                if ent is None or ent[2]:
+                    waiting = waiting or (not self.headless and self._input_waiting())
+                    if waiting or (settling and idx != stepped):
+                        skipped = True
+                        val = ent[1] if ent else ""
+                    else:
+                        t0 = time.monotonic()
+                        try:
+                            val = item.value() or ""
+                        except Exception as e:
+                            _bad_value(e)
+                            val = "?"
+                        cost += time.monotonic() - t0
+                        cache[idx] = [label, val, False]
+                        fetched = True
+                else:
+                    val = ent[1]
                 room = max(0, w - len(label) - 3)
                 val = val[-room:] if len(val) > room else val
                 if idx == sel:
@@ -433,24 +481,34 @@ class UI:
                 else:
                     self.put(y, 1, label)
                     self.put(y, w - len(val) - 1, val, self.VAL)
-            if len(current) > rows:
-                self.put(1, w - 1, "^" if top > 0 else " ", self.VAL)
-                self.put(h - 2, w - 1, "v" if top + rows < len(current) else " ", self.VAL)
+            self.scroll_marks(top, rows, len(current), sel_row=1 + sel - top)
             self.scr.refresh()
+            now = time.monotonic()
             if refreshed:   # wait at least 4x what the values cost to fetch
-                next_refresh = time.monotonic() + max(refresh_ms / 1000, 4 * cost)
+                next_refresh = now + max(refresh_ms / 1000, 4 * cost)
+            elif fetched:   # values fetched late (after skips) count towards the back-off too
+                next_refresh = max(next_refresh, now + max(refresh_ms / 1000, 4 * cost))
 
-            k = self.key(max(50, int((next_refresh - time.monotonic()) * 1000)))
+            stepped = None
+            wake = max(next_refresh, last_key + QUIET)
+            # values left for later: come back once keys have settled
+            timeout = (max(50, int((last_key + SETTLE - now) * 1000)) if skipped
+                       else max(50, int((wake - now) * 1000)))
+            k = self.key(timeout)
             if k is None:
-                full = True    # idle refresh: also wipe any stray console text
+                if time.monotonic() >= wake:
+                    idle_refresh = full = True   # quiet and due: refresh, wipe stray console text
                 continue
             if k == "resize":
                 full = True
                 continue
+            last_key = time.monotonic()
             item = current[sel]
             if k in (LEFT, RIGHT):
-                cache.pop(sel, None)        # only the stepped item changed
-            elif k == ENTER or (isinstance(k, str) and k.isdigit()):
+                stepped = sel               # shown at once, not after SETTLE
+                if sel in cache:
+                    cache[sel][2] = True    # only the stepped item changed: re-read it
+            elif k == ENTER:
                 stale = True                # an action may change anything
             if k == UP:
                 sel = (sel - 1) % len(current)
@@ -471,15 +529,17 @@ class UI:
             elif k == ENTER:
                 log.step(f"select {item.label}")
                 item.activate(self)
+                last_key = time.monotonic() - SETTLE    # show what the action changed at once
             elif k == BACK:
                 if back:
                     return
-            elif isinstance(k, str) and k.isdigit() and k != "0":
-                n = int(k) - 1
-                if n < len(current) and isinstance(current[n], (Action, Submenu)):
-                    sel = n
-                    log.step(f"select {current[n].label}")
-                    current[n].activate(self)
+
+    def _input_waiting(self):
+        """True if a key is already waiting on the terminal (menus then put off slow work)."""
+        try:
+            return bool(select.select([0], [], [], 0)[0])
+        except (OSError, ValueError):
+            return False
 
     def wrap(self, text, width):
         out = []
@@ -509,10 +569,13 @@ class UI:
             lines = self.wrap(text, w - 2) if isinstance(text, str) else list(text)
             rows = h - 2
             top = max(0, min(top, max(0, len(lines) - rows)))
-            self.frame(title, hints, full=full)
+            more = (f"{top + 1}-{min(top + rows, len(lines))}/{len(lines)}"
+                    if len(lines) > rows else "")
+            self.frame(title, hints, full=full, more=more)
             full = False
             for i, line in enumerate(lines[top: top + rows]):
                 self.put(1 + i, 1, line)
+            self.scroll_marks(top, rows, len(lines))
             self.scr.refresh()
             k = self.key()
             if k == UP:
@@ -633,12 +696,14 @@ class UI:
                 top = sel
             elif sel >= top + rows:
                 top = sel - rows + 1
-            self.frame(f"{title}  /{flt}" if flt else title, hints, full=full)
+            more = f"{sel + 1}/{len(view)}" if len(view) > rows else ""
+            self.frame(f"{title}  /{flt}" if flt else title, hints, full=full, more=more)
             full = False
             for i, idx in enumerate(view[top: top + rows]):
                 attr = self.SEL if top + i == sel else 0
                 self.put(1 + i, 0, " " * w if attr else "", attr)
-                self.put(1 + i, 1, options[idx], attr)
+                self.put(1 + i, 1, options[idx][: w - 3], attr)
+            self.scroll_marks(top, rows, len(view), sel_row=1 + sel - top)
             self.scr.refresh()
             k = self.key()
             if k == UP:
@@ -693,7 +758,7 @@ class UI:
         try:
             with log.terminal_stderr():    # the command's errors belong on the screen it uses
                 try:
-                    code = subprocess.call(cmd, shell=isinstance(cmd, str))
+                    code = _run_job(cmd, isinstance(cmd, str))
                 except OSError as e:
                     print(e)
                     code = 1
@@ -743,6 +808,56 @@ def _sit_out(signum, frame):
     """SIGINT handler while ui.shell runs a command: the command handles Ctrl+C, not us."""
 
 
+def _run_job(cmd, shell):
+    """Run cmd as the terminal's foreground job, in its own process group, and return its exit
+    code (negative: the signal that ended it). Ctrl+C and Ctrl+Z then reach the command and not
+    us. One app at a time: a command that stops (Ctrl+Z) is continued at once, since there is
+    nothing to switch to and a parked app would only hold memory (czero.home)."""
+    import threading
+    try:
+        fd = sys.stdin.fileno()
+        in_front = (os.isatty(fd) and os.tcgetpgrp(fd) == os.getpgrp()
+                    and threading.current_thread() is threading.main_thread())  # signal.signal
+    except (OSError, ValueError):
+        in_front = False
+    if not in_front:
+        return subprocess.call(cmd, shell=shell)
+    p = subprocess.Popen(cmd, shell=shell, process_group=0)
+    # Ignore SIGTTOU only now, after the fork: the command must start with the default.
+    old = signal.signal(signal.SIGTTOU, signal.SIG_IGN)   # handing the terminal back and forth
+    try:
+        _give_terminal(fd, p.pid)
+        while True:
+            try:
+                _, status = os.waitpid(p.pid, os.WUNTRACED)
+            except ChildProcessError:          # already collected
+                p.returncode = p.returncode if p.returncode is not None else 0
+                break
+            if os.WIFSTOPPED(status):          # Ctrl+Z (or a read before it had the terminal)
+                _give_terminal(fd, p.pid)
+                os.killpg(p.pid, signal.SIGCONT)
+                continue
+            p.returncode = os.waitstatus_to_exitcode(status)
+            break
+    except BaseException:                      # as subprocess.call does: don't leave it running
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        raise
+    finally:
+        _give_terminal(fd, os.getpgrp())
+        signal.signal(signal.SIGTTOU, old)
+    return p.returncode
+
+
+def _give_terminal(fd, pgid):
+    try:
+        os.tcsetpgrp(fd, pgid)
+    except OSError:
+        pass
+
+
 def _write_tty(text):
     try:
         os.write(sys.stdout.fileno(), text.encode())
@@ -781,7 +896,7 @@ NAMED_KEYS = {
     "bksp": curses.KEY_BACKSPACE, "del": curses.KEY_DC, "pgup": curses.KEY_PPAGE,
     "pgdn": curses.KEY_NPAGE, "home": curses.KEY_HOME, "end": curses.KEY_END,
 }
-WAIT = "wait"    # no key for a while (wait = 1 s, wait:3 = 3 s): time passes, menus refresh
+WAIT = "wait"    # no key for a while (wait = 1 s, wait:3 = 3 s): time passes; wait:3 refreshes menus
 
 
 class _KeysUsedUp(BaseException):

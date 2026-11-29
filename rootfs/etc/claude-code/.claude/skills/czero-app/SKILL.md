@@ -118,6 +118,10 @@ bar; `ui.choose` and `ui.pager` do the same. Drawing your own list? Call
 - `ui.shell(cmd, title="", pause=True)` leaves curses, runs a command on the real terminal (for
   full-screen tools like nano or htop), then returns its exit code.
 - `ui.guard(fn)` runs `fn` and shows any exception instead of crashing.
+- `ui.repaint()` repaints the whole screen, edges included. Call it after anything drew
+  straight on the LCD framebuffer (`/dev/fb-lcd`: a game, video or picture), instead of
+  `ui.scr.clear()`. curses only redraws character cells, and the 6x12 text grid leaves a 2-pixel
+  strip at the right and bottom edges that would keep the last picture.
 
 **Custom screens** (games, live views, drawings) use a loop:
 ```python

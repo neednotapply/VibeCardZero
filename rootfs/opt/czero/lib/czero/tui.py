@@ -23,6 +23,7 @@ A list longer than the screen shows ▲ / ▼ beside its first / last row when t
 above / below, and its position (5/12) at the right of the bottom bar.
 """
 import curses
+import fcntl
 import json
 import locale
 import os
@@ -281,6 +282,19 @@ class UI:
         other rows too (Enter already does this)."""
         self._invalid = True
 
+    def repaint(self):
+        """Repaint the whole screen at the next frame, its edges included. Call this after
+        drawing straight on the framebuffer (a fullscreen game, video or picture): curses only
+        redraws character cells, so the strips at the screen's right and bottom edges, which the
+        text grid doesn't reach, would keep the last picture. Apps that draw their own screens
+        (without menus or dialogs) get it at once; the next refresh redraws every cell."""
+        self._repaint_edges()
+        self.scr.clear()
+
+    def _repaint_edges(self):
+        if not self.headless and self._mode == "console":
+            _repaint_console()
+
     # basic drawing ---------------------------------------------------------
     @property
     def size(self):
@@ -323,6 +337,8 @@ class UI:
         tty behind curses' back. Widgets do that on their first draw; plain redraws stay cheap."""
         self.scr.erase()
         if full or self._garbled:
+            if self._garbled:
+                self._repaint_edges()
             self.scr.redrawwin()
             self._garbled = False
         h, _ = self.size
@@ -870,6 +886,29 @@ def _reset_palette():
     if _palette_set:
         _write_tty(theme.CONSOLE_RESET)
         _palette_set = False
+
+
+KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
+
+
+def _repaint_console():
+    """Have the Linux console repaint itself completely, edges included. Its text grid doesn't
+    cover the whole screen (53x14 cells of the 6x12 font are 318x168 of the LCD's 320x170
+    pixels), and curses only redraws cells, so a fullscreen app that drew straight on the
+    framebuffer (pinball, an emulator) left a thin frame of its last picture at the right and
+    bottom. Leaving graphics mode makes the kernel redraw the console and clear those strips in
+    the background colour, as it does when a graphical session ends. It also puts the console
+    back in text mode if an app left it in graphics mode. Nothing happens on other terminals,
+    or where this isn't the controlling terminal (the ioctls are refused)."""
+    try:
+        fd = sys.stdout.fileno()
+        fcntl.ioctl(fd, KDSETMODE, KD_GRAPHICS)
+    except (OSError, ValueError):
+        return
+    try:
+        fcntl.ioctl(fd, KDSETMODE, KD_TEXT)
+    except OSError:
+        pass
 
 
 def _clear_terminal():

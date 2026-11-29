@@ -35,4 +35,4 @@ __all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i
 
 # Kit version, YYYY.MM.DD. App packs carry the kit to devices without czero-os and only replace
 # an older copy there, so bump this whenever the kit changes.
-__version__ = "2026.11.28.1"
+__version__ = "2026.11.29.1"

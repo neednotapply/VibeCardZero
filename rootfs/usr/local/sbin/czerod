@@ -10,6 +10,8 @@
   * rtc           write the RTC after NTP has synchronised the clock
   * screen        backlight off after the idle timeout, back on at a key press (but not
                   while the console is on HDMI only: then the LCD stays dark)
+  * media keys    volume / brightness keys of devices keyd doesn't take (a keyboard's separate
+                  media-key device)
   * hdmi          watch the HDMI hot-plug pin, so a cable change is acted on in about a
                   second instead of at vc4's ~10 s poll (czero.console.watch_hotplug)
   * wifi          stay on the most preferred saved network in range, fall back to
@@ -117,7 +119,7 @@ def key_leds():
 
 
 def screen_lock(on):
-    """Hold Tab: keyd's "locked" layer maps every key of the keyboard to nothing, and this
+    """Hold Tab: keyd's "locked" layer maps every key of every keyboard to nothing, and this
     turns the screen off with it (LCD backlight, and HDMI to sleep if it is in use). Holding
     Tab again ends the layer, and the screen comes back as it was."""
     if on == SCREEN_LOCKED.is_set():
@@ -291,8 +293,44 @@ def keyboards():
     return devs
 
 
+# Volume and brightness keys. keyd takes the keyboards (it grabs them and swallows the keys
+# it runs czero-ctl for), so czerod only ever sees these keys from devices keyd leaves alone,
+# such as a keyboard's separate "Consumer Control" device. If keyd's config ever passes them
+# through instead, they come from keyd's virtual keyboard. Either way they act exactly once.
+MEDIA_KEYS = {114: "volume -5", 115: "volume +5", 113: "mute", 224: "brightness -10",
+              225: "brightness +10"}
+
+
+def media_key(code, value):
+    """What keyd's Fn bindings do, in-process. Never raises."""
+    if value == 0 or (code == 113 and value != 1) or SCREEN_LOCKED.is_set():
+        return
+    try:
+        from czero import audio
+        if code == 114:
+            audio.adjust_volume(-5)
+        elif code == 115:
+            audio.adjust_volume(5)
+        elif code == 113:
+            audio.toggle_mute()
+        elif code == 224:
+            board.adjust_brightness(-10)
+        elif code == 225:
+            board.adjust_brightness(10)
+    except OSError as e:
+        log(f"[keys] {MEDIA_KEYS[code]}: {e}")
+    except Exception as e:
+        log(f"[keys] {MEDIA_KEYS[code]}: {type(e).__name__}: {e}")
+
+
+def is_remote(dev):
+    """True for the input device of a remote-control receiver (rc core): the IR receiver,
+    a USB one, or HDMI-CEC. A remote's volume key isn't ours to act on."""
+    return "/rc/" in os.path.realpath(f"/sys/class/input/{os.path.basename(dev)}/device")
+
+
 def screen_timeout():
-    files, last_scan = {}, 0
+    files, remotes, last_scan = {}, set(), 0
     last_input = time.monotonic()
     dark = False
     try:   # a previous czerod may have died with the screen switched off
@@ -301,15 +339,18 @@ def screen_timeout():
     except OSError as e:
         log(f"[screen] {e}")
     while True:
-        if time.monotonic() - last_scan > 30:
+        if time.monotonic() - last_scan > 5:      # a new keyboard's media keys work within 5 s
             last_scan = time.monotonic()
             for dev in keyboards():
                 if dev not in files:
                     try:
                         files[dev] = open(dev, "rb", buffering=0)
+                        if is_remote(dev):
+                            remotes.add(dev)
                     except OSError:
                         pass
-        ready, _, _ = select.select(list(files.values()), [], [], 5)
+        wait = max(0.1, last_scan + 5 - time.monotonic())      # wake for the next rescan
+        ready, _, _ = select.select(list(files.values()), [], [], wait)
         for f in ready:
             try:
                 data = f.read(EVENT.size * 32)
@@ -319,13 +360,19 @@ def screen_timeout():
                     if v is f:
                         v.close()
                         del files[k]
-            if any(EVENT.unpack_from(data, i)[2] == EV_KEY
-                   for i in range(0, len(data) - EVENT.size + 1, EVENT.size)):
+                        remotes.discard(k)
+            events = [EVENT.unpack_from(data, i) for i in range(0, len(data) - EVENT.size + 1, EVENT.size)]
+            if any(e[2] == EV_KEY for e in events):
                 last_input = time.monotonic()
                 if dark and not SCREEN_LOCKED.is_set():     # locked: only Tab held wakes it
                     dark = False
                     if console.lcd_in_use():
                         board.set_brightness(board.load_state()["brightness"], persist=False)
+                dev = next((k for k, v in files.items() if v is f), None)
+                if dev not in remotes:
+                    for e in events:
+                        if e[2] == EV_KEY and e[3] in MEDIA_KEYS:
+                            media_key(e[3], e[4])
         if WOKE.is_set():           # unlocked: the screen is on again, count idle time anew
             WOKE.clear()
             dark, last_input = False, time.monotonic()

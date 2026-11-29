@@ -65,11 +65,29 @@ and the context behind them.
     - Home stops only the app's processes that are still on a terminal. Detached ones
       (setsid, like YouTube Music's mpv) are left to the app's own `finally`, then to the
       launcher's cleanup. That way YouTube Music can quit mpv and save its queue first.
-    - **Hold Tab = Lock.** keyd toggles a `[locked]` layer that maps all 46 keys to `noop`.
+    - **Hold Tab = Lock.** keyd toggles a `[locked]` layer that maps every key keyd knows to
+      `noop`, on every keyboard (the list is `/etc/keyd/czero-locked`, from `keyd list-keys`).
       czerod sees `+locked` / `-locked` in `keyd listen`, then turns the backlight off (HDMI
       to sleep) and back on.
     - A new `keyd listen` connection replays the active layers, so czerod stays in sync
       after a restart. keyd's key name is `leftcontrol`, not `leftctrl`.
+    - **keyd takes every keyboard** (`[ids] *`, the IR receiver excluded first), since 2026-11-28:
+      the owner wants Hold Esc and Hold Tab usable from any keyboard. External keyboards'
+      volume and brightness keys run the same `czero-ctl` commands as Fn. All keyboards share one
+      keyd state: one Lock, shared key LEDs, and their left Shift is a one-shot too. Right Shift
+      has a layer of its own (`rshift`): on keyd's default `shift` layer, Left Shift pressed while
+      it was held was the double tap, and caps lock stuck on. Apps that
+      need real press/release must read the evdev device named `keyd virtual keyboard`, never
+      `tca8418` or a particular keyboard: every keyboard's keys arrive there. keyd sends both
+      Shifts out as Left Shift. Check with `tools/external-keyboard-test.py`, a simulated USB
+      keyboard and media-key device (the screen goes dark for 2 s of it).
+    - keyd only takes what it counts as keyboards: the digits and Q-Y, or a Brightness Up key.
+      A keyboard's media keys often come from a separate device ("Consumer Control") that it
+      leaves alone. czerod reads every input device, so it handles the volume and brightness
+      keys of those (not while locked). It never sees them twice: keyd grabs the devices it
+      takes and swallows the keys it binds. Power and sleep keys on such a device still reach
+      logind, locked or not.
+    - With every keyboard behind keyd, a hung keyd takes them all; SSH is the way in then.
   - Menus don't number their items, and digits do nothing in them (the owner, 2026-11-22: lists
     had grown past 9). A list longer than the screen shows ▲/▼ at its edges (`ui.scroll_marks`;
     Terminus draws them as its ↑/↓ glyphs) and its position on the bottom bar (`frame(more=)`).
@@ -274,8 +292,8 @@ Fixed after the first boot:
   simulated keyboard that needs no one at the device.
 - keyd used to grab the IR receiver as well, because `gpio_ir_recv` reports the same input id,
   0001:0001, as the keyboard. `[ids]` now excludes it by its keyd 2.5 fingerprint,
-  `-0001:0001:57446152`. That line must come before `0001:0001`, because the first matching line
-  wins. If the fingerprint changes, keyd just grabs the receiver again; the keyboard can't be lost.
+  `-0001:0001:57446152`. keyd tries the listed ids before `*`, so the exclusion wins.
+  If the fingerprint changes, keyd just grabs the receiver again; the keyboard can't be lost.
 
 Networking (2026-11-18):
 - The owner wants the device online wherever possible: it's what the VibeOS needs.

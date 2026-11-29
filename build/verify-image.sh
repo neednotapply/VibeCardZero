@@ -39,6 +39,7 @@ check "dkms source"                   "[ -f $MNT/usr/src/czero-audio-1.0/dkms.co
 check "kernel8.img present"           "[ -s $B/kernel8.img ]"
 check "keyd + alias"                  "[ -x $MNT/usr/bin/keyd.rvaiya ] && [ -L $MNT/usr/local/bin/keyd ]"
 check "keyd config"                   "[ -f $MNT/etc/keyd/czero.conf ]"
+check "keyd takes every keyboard"     "grep -qx '\*' $MNT/etc/keyd/czero.conf && grep -qx -e '-0001:0001:57446152' $MNT/etc/keyd/czero.conf && grep -qx 'include czero-locked' $MNT/etc/keyd/czero.conf && grep -qx 'rightshift = layer(rshift)' $MNT/etc/keyd/czero.conf && grep -qx '\[rshift:S\]' $MNT/etc/keyd/czero.conf && [ -z \"\$(tail -c1 $MNT/etc/keyd/czero-locked)\" ] && ! grep -q '^tab *=' $MNT/etc/keyd/czero-locked && grep -qx 'rightshift = noop' $MNT/etc/keyd/czero-locked && grep -qx 'volumeup = noop' $MNT/etc/keyd/czero-locked && grep -qx 'leftmouse = noop' $MNT/etc/keyd/czero-locked"
 check "hold Esc = home, hold Tab = lock" "grep -q 'czero-ctl home' $MNT/etc/keyd/czero.conf && grep -q '^\[locked\]' $MNT/etc/keyd/czero.conf && grep -q __vibe_home $MNT/etc/profile.d/vibe.sh && [ -f $MNT/opt/czero/lib/czero/home.py ]"
 check "lists: no numbers, scroll marks"  "grep -q scroll_marks $MNT/opt/czero/lib/czero/tui.py && ! grep -q '1-9:quick' $MNT/opt/czero/lib/czero/launcher.py"
 check "one app at a time"             "grep -q become_subreaper $MNT/opt/czero/lib/czero/launcher.py && grep -q end_leftovers $MNT/opt/czero/lib/czero/launcher.py && grep -q _run_job $MNT/opt/czero/lib/czero/tui.py"

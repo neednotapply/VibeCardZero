@@ -106,7 +106,7 @@ def menu():
         return items
 
     try:
-        tui.run(lambda ui: ui.menu("vibe", lambda: build(ui), back=False,
+        tui.run(lambda ui: ui.menu("VibeCardZero", lambda: build(ui), back=False,
                                    hints="Enter:run  Ctrl+C:shell"))
     except KeyboardInterrupt:    # Ctrl+C is how you leave the launcher: no traceback
         pass

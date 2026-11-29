@@ -75,9 +75,12 @@ the kernel so updates don't break the display, keyboard and audio. That pin is w
 - The key LEDs show which layer is active.
 - **Hold Esc** (about 0.7 s) is **Home**: it closes the app in front and goes back to the launcher,
   also from the shell.
-- **Hold Tab** is **Lock**: the screen goes off and every key does nothing, so the keyboard can't
-  type in a pocket. Hold Tab again to unlock. A plain tap of Esc or Tab works as usual; it is
-  sent when you let go of the key.
+- **Hold Tab** is **Lock**: the screen goes off and every key of every keyboard does nothing, so
+  a keyboard can't type in a pocket. Hold Tab again to unlock. A plain tap of Esc or Tab works as
+  usual; it is sent when you let go of the key.
+- **External USB or Bluetooth keyboards** work the same way: Hold Esc and Hold Tab work on them,
+  Lock locks every keyboard, and their own volume and brightness keys do what Fn does on the
+  built-in one. Their left Shift acts like the built-in one too: a tap shifts the next key.
 - In the TUIs, **f/x** (or j/k) move up/down and **z/c** (or h/l) move left/right, so you rarely need Fn.
 - Lists aren't numbered. When one is longer than the screen, an arrow at its top or bottom edge
   says there is more that way, and the bottom bar shows where you are (5/14).

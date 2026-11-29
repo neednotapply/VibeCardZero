@@ -140,6 +140,11 @@ while True:
 - In nav mode the letters f/x/z/c/j/k/h/l/q/Space are turned into those names. To read raw
   letters (typing, game controls), call `ui.key(timeout, edit=True)`. Then only arrows,
   Enter, Esc, Tab and Backspace are translated.
+- For real press and release (games, held keys), read evdev from the device whose
+  `/sys/class/input/eventN/device/name` is `keyd virtual keyboard`: every keyboard's keys
+  (built-in, USB, Bluetooth) arrive there, after the Sym/Fn layers. Never open `tca8418`,
+  `/dev/input/czero-keyboard` or a specific keyboard's device: keyd grabs them, so they deliver
+  nothing. Both Shifts arrive as Left Shift.
 
 ## Hardware: `from czero import board, audio, battery, status`
 

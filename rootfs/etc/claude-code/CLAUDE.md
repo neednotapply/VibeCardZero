@@ -16,7 +16,8 @@ it, and it shows up in the launcher immediately. Keep that loop fast and simple.
   for back. Sym and Fn are layers: tap once for one key, tap twice to lock. Arrows are Fn+F/Z/X/C.
   **Holding Esc is Home**: it ends the app in front (this Claude session too) with SIGTERM and
   shows the launcher. **Holding Tab is Lock**: screen off, every key ignored until Tab is held
-  again. Taps of Esc and Tab arrive when the key is released.
+  again. Taps of Esc and Tab arrive when the key is released. An external USB or Bluetooth
+  keyboard may be plugged in and gets the same hold keys, so never assume the built-in one.
 - **One app at a time.** When an app ends (Esc, Home, crash), the launcher ends every process it
   left behind, detached ones included (setsid, double fork): it is their child subreaper. So
   an app can't leave a player, server or download running after it closes; don't design one

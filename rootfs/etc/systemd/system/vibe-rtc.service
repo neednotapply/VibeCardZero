@@ -1,0 +1,16 @@
+[Unit]
+Description=Set the system clock from the RX8130 RTC
+# Started by udev (90-vibe.rules) when /dev/rtc0 appears.
+DefaultDependencies=no
+After=dev-rtc0.device
+Before=time-set.target systemd-timesyncd.service shutdown.target
+Wants=time-set.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Fails harmlessly when the RTC lost power (its "voltage low" flag blocks reads until set)
+ExecStart=-/usr/sbin/hwclock --hctosys --utc
+# Save the clock on shutdown, but only if NTP has set it
+ExecStop=/bin/sh -c 'if [ "$$(timedatectl show -p NTPSynchronized --value)" = yes ]; then /usr/sbin/hwclock --systohc --utc; fi'

@@ -1,0 +1,23 @@
+[Unit]
+Description=VibeCardZero first-boot setup (account, Wi-Fi, time zone) on tty1
+After=vibe-early.service keyd.service systemd-user-sessions.service NetworkManager.service cloud-init.target
+Wants=NetworkManager.service keyd.service
+Before=getty@tty1.service
+ConditionPathExists=!/var/lib/vibe/firstboot.done
+
+[Service]
+Type=oneshot
+Environment=TERM=linux LANG=C.UTF-8
+# Boot status lines ("[ OK ] Started ...") would print over the wizard: pause them while it runs
+ExecStartPre=-/bin/kill -s RTMIN+21 1
+ExecStart=/usr/bin/python3 /opt/vibe/apps/firstboot.py
+ExecStopPost=-/bin/kill -s RTMIN+20 1
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=CardputerZero hardware daemon (key LEDs, power switch, battery, headphone jack)
+After=vibe-early.service keyd.service sound.target
+Wants=vibe-early.service keyd.service
+
+[Service]
+ExecStart=/usr/local/sbin/vibed
+Restart=always
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

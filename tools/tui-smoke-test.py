@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive czero.tui in a 53x14 pseudo-terminal with scripted keys; fail on any traceback.
+"""Drive vibe.tui in a 53x14 pseudo-terminal with scripted keys; fail on any traceback.
 
 Usage: tui-smoke-test.py <repo_root>
 """
@@ -17,7 +17,7 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else "."
 APP = r'''
 import sys
 sys.path.insert(0, sys.argv[1])
-from czero import tui
+from vibe import tui
 st = {"v": 50, "on": False, "c": "a", "log": []}
 def main(ui):
     ui.menu("Smoke", [
@@ -52,7 +52,7 @@ def main():
     pid, fd = pty.fork()
     if pid == 0:
         os.environ.update(TERM="linux", LINES="14", COLUMNS="53")
-        os.execvp(sys.executable, [sys.executable, "-c", APP, os.path.join(ROOT, "rootfs/opt/czero/lib")])
+        os.execvp(sys.executable, [sys.executable, "-c", APP, os.path.join(ROOT, "rootfs/opt/vibe/lib")])
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 53, 0, 0))
     out = b""
 

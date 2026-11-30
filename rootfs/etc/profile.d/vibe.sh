@@ -4,8 +4,8 @@
 # It starts at the first prompt (PROMPT_COMMAND), after ~/.profile and ~/.bashrc have set up
 # PATH and the rest, so apps started from it get the full login environment.
 #
-# Holding Esc (Home) at this shell: `czero-ctl home` (czero.home) stops the command running in
-# front, writes "<this shell's pid> <time>" to /run/czero/home-shell and interrupts the prompt.
+# Holding Esc (Home) at this shell: `vibe-ctl home` (vibe.home) stops the command running in
+# front, writes "<this shell's pid> <time>" to /run/vibe/home-shell and interrupts the prompt.
 # The fresh prompt runs __vibe_home, which opens the launcher.
 if [ -n "${BASH_VERSION:-}" ] && [ -z "${VIBE_STARTED:-}" ] && [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then
     export VIBE_STARTED=1     # once per login: not again in nested shells
@@ -13,7 +13,7 @@ if [ -n "${BASH_VERSION:-}" ] && [ -z "${VIBE_STARTED:-}" ] && [ "$(tty 2>/dev/n
         trap : INT            # Ctrl+C closes the launcher; this shell just carries on
         vibe
         trap - INT
-        # The launcher hands over from the boot banner (czero.splash) once its first screen is
+        # The launcher hands over from the boot banner (vibe.splash) once its first screen is
         # drawn. If it ended before that, show this shell rather than the banner.
         [ "$(cat /sys/class/tty/tty0/active 2>/dev/null)" = tty8 ] && chvt 1 2>/dev/null
         echo "Type vibe, or hold Esc, to open the launcher again."
@@ -25,7 +25,7 @@ if [ -n "${BASH_VERSION:-}" ] && [ -z "${VIBE_STARTED:-}" ] && [ "$(tty 2>/dev/n
     __vibe_home_seen=
     __vibe_home() {
         local pid when
-        read -r pid when < /run/czero/home-shell 2>/dev/null || return 0
+        read -r pid when < /run/vibe/home-shell 2>/dev/null || return 0
         [ "$pid" = "$$" ] && [ "$when" != "$__vibe_home_seen" ] || return 0
         __vibe_home_seen=$when
         [ $(( ${EPOCHSECONDS:-0} - when )) -lt 30 ] || return 0    # not a stale request

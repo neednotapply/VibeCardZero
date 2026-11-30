@@ -5,10 +5,10 @@
     python tools/wifi-export.py --phone [ssh-host]   an Android phone's networks, over ADB
     ... --list                                       only show what would be sent (no passwords)
     ... --save FILE                                  write a bundle instead; import it on the
-                                                     Cardputer with sudo czero-ctl wifi import FILE
+                                                     Cardputer with sudo vibe-ctl wifi import FILE
 
 The default ssh-host is cardputer. The Cardputer adds only networks it doesn't have yet
-(`sudo czero-ctl wifi import -`), so when the phone and the PC both know a network, the one
+(`sudo vibe-ctl wifi import -`), so when the phone and the PC both know a network, the one
 sent first wins. Open networks get the low preference there, since many have a sign-in page.
 Networks that sign in with a username (WPA2-Enterprise, Passpoint) are skipped.
 
@@ -36,8 +36,8 @@ import tempfile
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "rootfs", "opt", "czero", "lib"))
-from czero import wifi  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "..", "rootfs", "opt", "vibe", "lib"))
+from vibe import wifi  # noqa: E402
 
 PLAINTEXT_KEY = 4        # WLAN_PROFILE_GET_PLAINTEXT_KEY
 
@@ -199,7 +199,7 @@ def phone_networks(serial):
     serial = pick_phone(serial)
     model = _adb(serial, "shell", "getprop ro.product.model", text=True).stdout.strip() or serial
     print(f"Reading the saved networks of {model}...")
-    remote = f"/data/local/tmp/czero-wifidump-{uuid.uuid4().hex[:8]}.dex"
+    remote = f"/data/local/tmp/vibe-wifidump-{uuid.uuid4().hex[:8]}.dex"
     with tempfile.TemporaryDirectory() as work:
         dex = build_dex(work)
         r = _adb(serial, "push", dex, remote, text=True)
@@ -254,7 +254,7 @@ def main():
         print(f"Saved to {a.save}. It holds the passwords in plain text: delete it once imported.")
         return
     ssh = shutil.which("ssh") or r"C:\Windows\System32\OpenSSH\ssh.exe"
-    r = subprocess.run([ssh, a.host, "sudo czero-ctl wifi import -"], input=bundle.encode(),
+    r = subprocess.run([ssh, a.host, "sudo vibe-ctl wifi import -"], input=bundle.encode(),
                        capture_output=True, timeout=180)
     sys.stdout.write(r.stdout.decode(errors="replace"))
     if r.returncode:

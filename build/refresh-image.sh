@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast iteration: take the newest built image, re-copy only the czero-os files (rootfs/,
+# Fast iteration: take the newest built image, re-copy only the VibeCardZero files (rootfs/,
 # overlays, panel firmware, DKMS sources), and write a new .img.xz. No apt, no upgrade.
 # Use after editing Python/config files. Run as root in WSL:  build/refresh-image.sh
 set -euo pipefail
@@ -8,14 +8,25 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$ROOT/build/config.env"
 # shellcheck disable=SC1090
 [ -f "$CONFIG" ] && . "$CONFIG"
-BUILD="${CZERO_BUILD_DIR:-/root/czero-build}"
-OUT="${CZERO_OUT:-$ROOT/out}"
+BUILD="${VIBE_BUILD_DIR:-/root/vibe-build}"
+OUT="${VIBE_OUT:-$ROOT/out}"
 WORK="$BUILD/work"
 MNT="$WORK/mnt"
 
-# Source: an explicit .img (modified in place) or .img.xz, else the newest image in $OUT
-SRC="${1:-$(ls -t "$OUT"/czero-os-*.img.xz | head -1)}"
-NAME="czero-os-$(date +%Y%m%d-%H%M)"
+# Source: an explicit .img (modified in place) or .img.xz, else the newest image in $OUT. If there
+# is none under the current name, fall back to one made before the rename (czero-os-*): found only
+# so it can be refused below.
+SRC="${1:-}"
+[ -n "$SRC" ] || SRC="$(ls -t "$OUT"/vibecardzero-*.img.xz 2>/dev/null | head -1 || true)"
+[ -n "$SRC" ] || SRC="$(ls -t "$OUT"/czero-os-*.img.xz 2>/dev/null | head -1 || true)"
+[ -n "$SRC" ] || { echo "No image found in $OUT. Run build/build-image.sh first." >&2; exit 1; }
+case "$(basename "$SRC")" in
+  czero-os-*)
+    echo "$SRC was built before VibeCardZero got its name. refresh-image.sh can't bring it over to the" >&2
+    echo "new names (it never touches config.txt, the overlays or DKMS), so run a full build/build-image.sh." >&2
+    exit 1 ;;
+esac
+NAME="vibecardzero-$(date +%Y%m%d-%H%M)"
 echo "base: $SRC"
 mkdir -p "$OUT"
 if [ "${SRC%.img}" != "$SRC" ]; then
@@ -46,21 +57,28 @@ mkdir -p "$MNT"
 mount "$LR" "$MNT"
 mount "$LB" "$MNT/boot/firmware"
 
+# refresh never rewrites config.txt, so an image whose config.txt still loads the old overlays
+# (named for the project's old name) would end up with files its boot configuration doesn't match
+if grep -q '^dtoverlay=czero' "$MNT/boot/firmware/config.txt"; then
+  echo "This image's config.txt still has dtoverlay=czero (made before the rename)." >&2
+  echo "refresh-image.sh can't switch that: run a full build/build-image.sh." >&2
+  [ "$IMG" = "$SRC" ] || { sync; trap - EXIT; cleanup; rm -f "$IMG"; }   # the decompressed copy is of no use
+  exit 1
+fi
 rsync -rlt --chmod=D755,F644 "$ROOT/rootfs/" "$MNT/"
-rm -f "$MNT/usr/local/bin/czero"     # the launcher is called vibe now
 chmod 755 "$MNT"/usr/local/bin/* "$MNT"/usr/local/sbin/* \
-          "$MNT"/usr/lib/systemd/system-shutdown/czero.shutdown "$MNT"/opt/czero/apps/*.py \
-          "$MNT"/etc/initramfs-tools/hooks/czero-splash \
-          "$MNT"/etc/initramfs-tools/scripts/local-bottom/czero-splash
+          "$MNT"/usr/lib/systemd/system-shutdown/vibe.shutdown "$MNT"/opt/vibe/apps/*.py \
+          "$MNT"/etc/initramfs-tools/hooks/vibe-splash \
+          "$MNT"/etc/initramfs-tools/scripts/local-bottom/vibe-splash
 [ -e "$MNT/usr/bin/keyd" ] || ln -sf /usr/bin/keyd.rvaiya "$MNT/usr/local/bin/keyd"
-cp "$ROOT/README.md" "$MNT/opt/czero/README.md"
+cp "$ROOT/README.md" "$MNT/opt/vibe/README.md"
 for dts in "$ROOT"/hw/overlays/*.dts; do
   dtc -@ -q -I dts -O dtb -o "$MNT/boot/firmware/overlays/$(basename "${dts%.dts}").dtbo" "$dts"
 done
-python3 "$ROOT/tools/mkpanelfw.py" "$ROOT/hw/display/czero-lcd.txt" "$MNT/usr/lib/firmware/czero-lcd.bin"
-install -m 644 "$ROOT"/hw/dkms/czero-audio/* "$MNT/usr/src/czero-audio-1.0/"
+python3 "$ROOT/tools/mkpanelfw.py" "$ROOT/hw/display/vibe-lcd.txt" "$MNT/usr/lib/firmware/vibe-lcd.bin"
+install -m 644 "$ROOT"/hw/dkms/vibe-audio/* "$MNT/usr/src/vibe-audio-1.0/"
 # re-create enablement symlinks for any new units
-for unit in czero-early.service czero-splash.service czerod.service czero-firstboot.service; do
+for unit in vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service; do
   systemctl --root="$MNT" enable "$unit" >/dev/null 2>&1 || true
 done
 # the early boot banner lives in the initramfs (LCD driver, picture): rebuild it in a chroot

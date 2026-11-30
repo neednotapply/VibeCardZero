@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Make the boot banner (czero.splash) from any picture: crop it to fill the LCD, then resize.
+"""Make the boot banner (vibe.splash) from any picture: crop it to fill the LCD, then resize.
 
     python tools/make-splash.py art/splash-source.webp
-    python tools/make-splash.py photo.jpg --out rootfs/usr/share/czero/splash.png
+    python tools/make-splash.py photo.jpg --out rootfs/usr/share/vibe/splash.png
 
 Runs on the PC and needs Pillow. The picture is cropped to the screen's shape around its
 centre (nothing is squashed), resized to 320x170 and written as a plain 8-bit RGB PNG with no
@@ -18,7 +18,7 @@ import zlib
 
 WIDTH, HEIGHT = 320, 170          # the LCD
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = os.path.join(HERE, "..", "rootfs", "usr", "share", "czero", "splash.png")
+DEFAULT_OUT = os.path.join(HERE, "..", "rootfs", "usr", "share", "vibe", "splash.png")
 
 
 def crop_to_fill(img, width, height):

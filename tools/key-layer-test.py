@@ -19,7 +19,7 @@ fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
 fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
 for code in range(1, 249):   # look like a full keyboard, or keyd ignores the device
     fcntl.ioctl(fd, UI_SET_KEYBIT, code)
-os.write(fd, b"czero-keytest".ljust(80, b"\0") + struct.pack("<HHHHI", 0x19, 1, 1, 1, 0) + bytes(64 * 4 * 4))
+os.write(fd, b"vibe-keytest".ljust(80, b"\0") + struct.pack("<HHHHI", 0x19, 1, 1, 1, 0) + bytes(64 * 4 * 4))
 fcntl.ioctl(fd, UI_DEV_CREATE)
 
 T0 = time.monotonic()
@@ -37,8 +37,8 @@ def tap(k, hold=0.05):
     ev(KEY[k], 1); time.sleep(hold); ev(KEY[k], 0)
 
 
-sys.path.insert(0, "/opt/czero/lib")
-from czero.m5ioe1 import M5IOE1
+sys.path.insert(0, "/opt/vibe/lib")
+from vibe.m5ioe1 import M5IOE1
 NAMES = {0: "off", 1: "blink", 2: "fast", 3: "on"}
 
 

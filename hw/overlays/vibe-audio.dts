@@ -1,0 +1,100 @@
+// CardputerZero audio: ES8389 codec + AW8737A speaker amp + 3.5 mm jack.
+//
+//   codec  : ES8389 @0x10 on I2C1 (snd-soc-es8389, built by DKMS: vibe-audio)
+//   i2s    : BCLK G18, LRCK G19, codec->Pi G20, Pi->codec G21; the Pi is clock master
+//   amp    : AW8737A enable on GPIO24 (snd-soc-simple-amplifier, DKMS) — powered only while
+//            audio is playing; hardware also forces it off when headphones are in
+//   jack   : HP_DET on GPIO17, high = inserted -> "Headphones" jack switch;
+//            vibed flips the mic input (onboard MEMS = Line 1, headset = Line 2)
+//
+// Separate from vibe.dts so a broken audio build can never take the display or keyboard down.
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&i2s_clk_producer>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio>;
+		__overlay__ {
+			vibe_hpdet_pins: vibe_hpdet_pins {
+				brcm,pins = <17>;
+				brcm,function = <0>;	/* input */
+				brcm,pull = <2>;	/* pull-up, as M5 configures it */
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			vibe_codec: audio-codec@10 {
+				compatible = "everest,es8389";
+				reg = <0x10>;
+				#sound-dai-cells = <0>;
+				/* The Pi has no MCLK output: derive it from BCLK (ES8389_SCLK_PIN = 1).
+				 * Must be a u8 property, hence /bits/ 8. */
+				everest,mclk-src = /bits/ 8 <1>;
+			};
+		};
+	};
+
+	fragment@3 {
+		target-path = "/";
+		__overlay__ {
+			vibe_spk_amp: vibe-speaker-amp {
+				compatible = "simple-audio-amplifier";
+				enable-gpios = <&gpio 24 0>;	/* active high */
+				sound-name-prefix = "Speaker Amp";
+			};
+
+			vibe_sound: vibe-sound {
+				compatible = "simple-audio-card";
+				pinctrl-names = "default";
+				pinctrl-0 = <&vibe_hpdet_pins>;
+				simple-audio-card,name = "CardputerZero";
+				simple-audio-card,fully-routed;
+				simple-audio-card,hp-det-gpios = <&gpio 17 0>;
+				simple-audio-card,aux-devs = <&vibe_spk_amp>;
+				simple-audio-card,widgets =
+					"Headphone", "Headphones",
+					"Speaker", "Speaker",
+					"Microphone", "Mic";
+				simple-audio-card,pin-switches = "Speaker";
+				simple-audio-card,routing =
+					"Headphones", "HPOL",
+					"Headphones", "HPOR",
+					"Speaker Amp INL", "HPOL",
+					"Speaker", "Speaker Amp OUTL",
+					"INPUT1", "Mic",
+					"INPUT2", "Mic";
+
+				simple-audio-card,dai-link {
+					format = "i2s";
+					bitclock-master = <&vibe_i2s_cpu>;
+					frame-master = <&vibe_i2s_cpu>;
+
+					vibe_i2s_cpu: cpu {
+						sound-dai = <&i2s_clk_producer>;
+					};
+
+					codec {
+						sound-dai = <&vibe_codec>;
+					};
+				};
+			};
+		};
+	};
+};

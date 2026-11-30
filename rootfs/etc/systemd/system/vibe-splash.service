@@ -1,0 +1,19 @@
+[Unit]
+Description=VibeCardZero boot banner (covers the boot text until the launcher is up)
+Documentation=file:/opt/vibe/lib/vibe/splash.py
+DefaultDependencies=no
+After=systemd-journald.socket
+Before=sysinit.target
+# Emergency and rescue shells, and shutting down, must be seen: stopping it shows tty1 again
+Conflicts=emergency.service rescue.service shutdown.target
+Before=emergency.service rescue.service shutdown.target
+
+[Service]
+# Ready once tty8 is in front; it exits by itself after handing over (vibe.splash)
+Type=notify
+ExecStart=/usr/bin/python3 -m vibe.splash
+Environment=PYTHONPATH=/opt/vibe/lib
+TimeoutStartSec=15
+
+[Install]
+WantedBy=sysinit.target

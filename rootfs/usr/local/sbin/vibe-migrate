@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Move a system from the old "czero" names to the VibeCardZero ones. Run as root, AFTER the new
+# rootfs files are in place (install.sh and tools/push-to-device.sh both call it).
+#
+# Safe to run again and on a fresh system: it only acts on what it finds, one line per action.
+# It works on a running system and in a chroot with no systemd (units are disabled offline).
+#
+# It deliberately leaves the boot path alone: the old overlays, /usr/lib/firmware/czero-lcd.bin
+# and the czero-audio DKMS module stay until install.sh has switched config.txt, because the
+# config.txt still on the device asks for them. Nothing is deleted that can't be found again:
+# the old /opt/czero goes to /var/backups, and state that can't be merged stays there too.
+set -u
+
+OLD=czero
+NEW=vibe
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+say() { echo "vibe-migrate: $*"; }
+systemd_up() { [ -d /run/systemd/system ]; }
+is_real_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+
+[ "$(id -u)" = 0 ] || { echo "vibe-migrate: run as root" >&2; exit 1; }
+
+rm_old() {
+  local p
+  for p in "$@"; do
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      rm -rf -- "$p" && say "removed $p"
+    fi
+  done
+}
+
+# Move everything under $1 into $2 without overwriting anything that is already in $2.
+# What can't move (a name in use) stays in $1, for the caller to keep.
+merge_into() {
+  local src="$1" dst="$2" f base
+  mkdir -p "$dst"
+  for f in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    base="${f##*/}"
+    if is_real_dir "$f" && is_real_dir "$dst/$base"; then
+      merge_into "$f" "$dst/$base"
+    elif [ -e "$dst/$base" ] || [ -L "$dst/$base" ]; then
+      :
+    else
+      mv -- "$f" "$dst/$base"
+    fi
+  done
+  rmdir "$src" 2>/dev/null || true
+}
+
+# Move a state folder to its new name and leave the old name as a symlink to it, so old apps
+# and old paths in saved files keep working. $3 is an optional "uid:gid" for the symlink.
+move_dir() {
+  local old="$1" new="$2" owner="${3:-}" keep
+  is_real_dir "$old" || return 0     # nothing there, or already a symlink: done before
+  if [ -e "$new" ]; then
+    merge_into "$old" "$new"
+    if [ -e "$old" ]; then
+      keep="/var/backups/$OLD-leftovers-$STAMP$(echo "$old" | tr / -)"
+      mkdir -p /var/backups && mv -- "$old" "$keep"
+      say "merged $old into $new; what was already in $new stayed, the old copies are in $keep"
+    else
+      say "merged $old into $new"
+    fi
+  else
+    mkdir -p "$(dirname "$new")"
+    mv -- "$old" "$new" || { say "could not move $old, left as it is"; return 0; }
+    say "moved $old to $new"
+  fi
+  if [ ! -e "$old" ] && [ ! -L "$old" ]; then
+    ln -s "$(basename "$new")" "$old" 2>/dev/null || ln -s "$new" "$old"
+    [ -z "$owner" ] || chown -h "$owner" "$old"
+  fi
+}
+
+# --- old units ---------------------------------------------------------------------------
+changed_units=0
+for u in $OLD-early $OLD-firstboot $OLD-mirror $OLD-rtc $OLD-splash ${OLD}d; do
+  f="/etc/systemd/system/$u.service"
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  systemctl disable "$u.service" >/dev/null 2>&1 || true
+  if systemd_up; then
+    systemctl stop "$u.service" >/dev/null 2>&1 || true
+  fi
+  rm -f "$f"
+  say "removed unit $u.service"
+  changed_units=1
+done
+# links a disable didn't know about (for example a unit file that was already gone)
+for l in /etc/systemd/system/*.wants/${OLD}*.service /etc/systemd/system/*.requires/${OLD}*.service; do
+  if [ -L "$l" ]; then rm -f "$l" && say "removed link $l" && changed_units=1; fi
+done
+if [ "$changed_units" = 1 ] && systemd_up; then
+  systemctl daemon-reload || true
+fi
+
+# --- old copies of renamed files ---------------------------------------------------------
+# keyd loads every *.conf in /etc/keyd, so the old config would fight the new one over the keyboards
+rm_old /etc/keyd/$OLD.conf /etc/keyd/$OLD-locked \
+       /etc/udev/rules.d/90-$OLD.rules \
+       /etc/modules-load.d/$OLD.conf \
+       /etc/sysctl.d/90-$OLD.conf \
+       /etc/NetworkManager/conf.d/50-$OLD.conf \
+       /etc/initramfs-tools/hooks/$OLD-splash \
+       /etc/initramfs-tools/scripts/local-bottom/$OLD-splash \
+       /usr/lib/systemd/system-shutdown/$OLD.shutdown \
+       /usr/local/sbin/${OLD}d \
+       /usr/local/bin/$OLD \
+       /usr/lib/python3/dist-packages/$OLD.pth \
+       /etc/claude-code/.claude/skills/$OLD-app \
+       /usr/share/$OLD
+
+# --- state folders -----------------------------------------------------------------------
+move_dir /var/lib/$OLD /var/lib/$NEW
+move_dir /etc/$OLD /etc/$NEW
+move_dir /var/log/$OLD /var/log/$NEW
+
+# --- /opt/czero --------------------------------------------------------------------------
+if [ -d /opt/$NEW ]; then
+  if is_real_dir /opt/$OLD; then
+    if [ -d /opt/$OLD/apps ]; then
+      mkdir -p /opt/$NEW/apps
+      for a in /opt/$OLD/apps/* /opt/$OLD/apps/.[!.]*; do
+        [ -e "$a" ] || continue
+        b="${a##*/}"
+        [ "$b" = __pycache__ ] && continue
+        if [ ! -e "/opt/$NEW/apps/$b" ]; then
+          cp -a -- "$a" "/opt/$NEW/apps/$b" && say "kept app $b (it was only in /opt/$OLD/apps)"
+        fi
+      done
+    fi
+    mkdir -p /var/backups
+    mv -- /opt/$OLD "/var/backups/$OLD-opt-$STAMP" && say "moved the old /opt/$OLD to /var/backups/$OLD-opt-$STAMP"
+  fi
+  # old apps do sys.path.insert(0, "/opt/czero/lib") and import czero: this finds the shim
+  if [ "$(readlink /opt/$OLD 2>/dev/null)" != /opt/$NEW ] && [ ! -d /opt/$OLD ]; then
+    rm -f /opt/$OLD
+    ln -s /opt/$NEW /opt/$OLD && say "linked /opt/$OLD to /opt/$NEW"
+  fi
+else
+  say "no /opt/$NEW yet: skipped /opt/$OLD (run this after the files are in place)"
+fi
+
+# --- old commands ------------------------------------------------------------------------
+for c in ctl preview; do
+  if [ -e /usr/local/bin/$NEW-$c ] && [ "$(readlink /usr/local/bin/$OLD-$c 2>/dev/null)" != $NEW-$c ]; then
+    ln -sfn $NEW-$c /usr/local/bin/$OLD-$c && say "linked /usr/local/bin/$OLD-$c to $NEW-$c"
+  fi
+done
+
+# --- user homes --------------------------------------------------------------------------
+# Claude Code keeps a project's sessions and memory in ~/.claude/projects/<path with every
+# character outside A-Za-z0-9 turned into "-">, so the apps folder's move needs the same move there.
+proj_name() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
+
+while IFS=: read -r name _ uid gid _ home _; do
+  [ "$uid" -ge 1000 ] 2>/dev/null && [ "$uid" -lt 65534 ] || continue
+  [ -d "$home" ] || continue
+  share="$home/.local/share"
+  if is_real_dir "$share/$OLD"; then
+    move_dir "$share/$OLD" "$share/$NEW" "$uid:$gid"
+  fi
+  # checked on every run, so a run cut off between the two moves still finishes this one
+  oldp="$home/.claude/projects/$(proj_name "$share/$OLD/apps")"
+  newp="$home/.claude/projects/$(proj_name "$share/$NEW/apps")"
+  if [ -d "$share/$NEW" ] && is_real_dir "$oldp" && [ ! -e "$newp" ]; then
+    mv -- "$oldp" "$newp" && say "moved $name's Claude Code sessions for the apps folder"
+  fi
+# (a here-string, not process substitution: a chroot may have no /dev/fd)
+done <<< "$(getent passwd)"
+
+exit 0

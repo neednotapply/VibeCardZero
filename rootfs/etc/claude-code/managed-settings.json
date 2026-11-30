@@ -2,22 +2,22 @@
   "permissions": {
     "allow": [
       "Bash(vibe --list)",
-      "Bash(czero-preview *)",
+      "Bash(vibe-preview *)",
       "Bash(python3 -m py_compile *)",
-      "Bash(czero-ctl info*)",
-      "Bash(czero-ctl battery)",
-      "Bash(czero-ctl battery --json)",
-      "Bash(czero-ctl wifi list)",
-      "Bash(czero-ctl wifi check)",
-      "Read(~/.local/share/czero/logs/**)",
-      "Read(//var/log/czero/**)",
+      "Bash(vibe-ctl info*)",
+      "Bash(vibe-ctl battery)",
+      "Bash(vibe-ctl battery --json)",
+      "Bash(vibe-ctl wifi list)",
+      "Bash(vibe-ctl wifi check)",
+      "Read(~/.local/share/vibe/logs/**)",
+      "Read(//var/log/vibe/**)",
       "Bash(pgrep*)",
       "Bash(ps*)",
       "Bash(free*)",
       "Bash(journalctl*)"
     ],
     "ask": [
-      "Bash(czero-preview --root *)"
+      "Bash(vibe-preview --root *)"
     ]
   },
   "env": {

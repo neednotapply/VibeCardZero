@@ -1,0 +1,21 @@
+# CardputerZero (VibeCardZero)
+
+# Bring the board up as soon as I2C1 exists (backlight on, resets released).
+ACTION=="add", SUBSYSTEM=="i2c-dev", KERNEL=="i2c-1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vibe-early.service"
+
+# RTC -> system clock
+ACTION=="add", SUBSYSTEM=="rtc", KERNEL=="rtc0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vibe-rtc.service"
+
+# Stable names for the LCD framebuffer and the built-in keyboard
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", SUBSYSTEMS=="spi", SYMLINK+="fb-lcd", GROUP="video", MODE="0660"
+# (input/czero-keyboard is the name before the rename; apps written then still open it)
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="tca8418", SYMLINK+="input/vibe-keyboard input/czero-keyboard"
+# IR: /dev/lirc0 and lirc1 are numbered in probe order, so give the sender and receiver fixed names
+SUBSYSTEM=="lirc", DRIVERS=="gpio-ir-tx", SYMLINK+="ir-tx"
+SUBSYSTEM=="lirc", DRIVERS=="gpio_ir_recv", SYMLINK+="ir-rx"
+
+# Whenever a framebuffer appears or goes away (LCD, HDMI, the firmware's boot framebuffer) or a
+# monitor is plugged in or out, put the console where the user wants it (vibe.console: LCD,
+# HDMI or mirrored).
+ACTION=="add|remove", SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", RUN+="/usr/local/bin/vibe-ctl console apply"
+ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", RUN+="/usr/local/bin/vibe-ctl console apply"

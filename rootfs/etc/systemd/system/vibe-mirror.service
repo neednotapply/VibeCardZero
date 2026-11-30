@@ -1,0 +1,11 @@
+[Unit]
+Description=VibeCardZero: mirror the LCD onto HDMI (Settings > Display > Show screen on)
+# Not enabled: vibe.console starts it in mirror mode, when a monitor is connected, and stops it otherwise.
+After=vibe-early.service
+
+[Service]
+ExecStart=/usr/bin/python3 -m vibe.mirror
+Environment=PYTHONPATH=/opt/vibe/lib
+Restart=on-failure
+RestartSec=2
+Nice=5

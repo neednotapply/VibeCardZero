@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mount the cached base image read-only and print the bits the build depends on.
 set -euo pipefail
-BUILD="${CZERO_BUILD_DIR:-/root/czero-build}"
+BUILD="${VIBE_BUILD_DIR:-/root/vibe-build}"
 XZ="$(ls -t "$BUILD"/cache/*.img.xz | head -1)"
 IMG="$BUILD/work/inspect.img"
 MNT="$BUILD/work/inspect-mnt"

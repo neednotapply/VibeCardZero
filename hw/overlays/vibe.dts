@@ -1,0 +1,155 @@
+// CardputerZero core hardware overlay — mainline drivers only.
+//
+//   display  : ST7789V3 320x170 on SPI0 CS0 -> panel-mipi-dbi (DRM, fbdev, console)
+//   keyboard : TCA8418 @0x34 on I2C1, IRQ GPIO27 -> tca8418_keypad
+//              (Fn / Sym layers live in userspace: /etc/keyd/vibe.conf)
+//   rtc      : RX8130CE @0x32 -> rtc-ds1307
+//   power sw : slide switch sense on GPIO6 -> watched by vibed (gpiomon)
+//
+// Not here on purpose:
+//   M5IOE1 @0x4F (backlight, key LEDs, 5V rails, mux switches) -> userspace, /opt/vibe/lib/vibe/m5ioe1.py
+//   BQ27220 @0x55 fuel gauge, BMI270 @0x68 IMU            -> userspace (drivers not in the Pi kernel)
+//   audio (ES8389)                                          -> vibe-audio.dts
+//
+// Build: dtc -@ -I dts -O dtb -o vibe.dtbo vibe.dts
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&gpio>;
+		__overlay__ {
+			vibe_kbd_pins: vibe_kbd_pins {
+				brcm,pins = <27>;
+				brcm,function = <0>;	/* input */
+				brcm,pull = <2>;	/* pull-up */
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			/* the M5IOE1 (PY32 MCU) on this bus is only run at 100 kHz by M5 */
+			clock-frequency = <100000>;
+
+			vibe_kbd: keypad@34 {
+				compatible = "ti,tca8418";
+				reg = <0x34>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&vibe_kbd_pins>;
+				interrupt-parent = <&gpio>;
+				interrupts = <27 8>;	/* IRQ_TYPE_LEVEL_LOW */
+				keypad,num-rows = <5>;
+				keypad,num-columns = <10>;
+				keypad,autorepeat;
+				/* MATRIX_KEY(row, col, code) = row<<24 | col<<16 | code */
+				linux,keymap = <
+					0x04000001	/* R4C0 Esc        KEY_ESC */
+					0x0409000f	/* R4C9 Tab        KEY_TAB */
+					0x04040002	/* R4C4 1          KEY_1 */
+					0x00000003	/* R0C0 2 */
+					0x00010004	/* R0C1 3 */
+					0x00020005	/* R0C2 4 */
+					0x00030006	/* R0C3 5 */
+					0x00040007	/* R0C4 6 */
+					0x00050008	/* R0C5 7 */
+					0x00060009	/* R0C6 8 */
+					0x0007000a	/* R0C7 9 */
+					0x0008000b	/* R0C8 0 */
+					0x0009000e	/* R0C9 Backspace */
+					0x040300c1	/* R4C3 Sym  -> KEY_F23 (keyd layer "sym") */
+					0x01000010	/* R1C0 Q */
+					0x01010011	/* R1C1 W */
+					0x01020012	/* R1C2 E */
+					0x01030013	/* R1C3 R */
+					0x01040014	/* R1C4 T */
+					0x01050015	/* R1C5 Y */
+					0x01060016	/* R1C6 U */
+					0x01070017	/* R1C7 I */
+					0x01080018	/* R1C8 O */
+					0x01090019	/* R1C9 P */
+					0x0401002a	/* R4C1 Shift      KEY_LEFTSHIFT */
+					0x0200001e	/* R2C0 A */
+					0x0201001f	/* R2C1 S */
+					0x02020020	/* R2C2 D */
+					0x02030021	/* R2C3 F */
+					0x02040022	/* R2C4 G */
+					0x02050023	/* R2C5 H */
+					0x02060024	/* R2C6 J */
+					0x02070025	/* R2C7 K */
+					0x02080026	/* R2C8 L */
+					0x0209001c	/* R2C9 Enter */
+					0x040200c2	/* R4C2 Fn   -> KEY_F24 (keyd layer "fn") */
+					0x0300001d	/* R3C0 Ctrl       KEY_LEFTCTRL */
+					0x03010038	/* R3C1 Alt        KEY_LEFTALT */
+					0x0302002c	/* R3C2 Z */
+					0x0303002d	/* R3C3 X */
+					0x0304002e	/* R3C4 C */
+					0x0305002f	/* R3C5 V */
+					0x03060030	/* R3C6 B */
+					0x03070031	/* R3C7 N */
+					0x03080032	/* R3C8 M */
+					0x03090039	/* R3C9 Space */
+				>;
+			};
+
+			vibe_rtc: rtc@32 {
+				compatible = "epson,rx8130";
+				reg = <0x32>;
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&spi0>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			vibe_lcd: display@0 {
+				/* firmware: /lib/firmware/vibe-lcd.bin (built from hw/display/vibe-lcd.txt) */
+				compatible = "vibe-lcd", "panel-mipi-dbi-spi";
+				reg = <0>;
+				spi-max-frequency = <60000000>;
+				dc-gpios = <&gpio 25 0>;
+				/* reset (M5IOE1 PYG12) and backlight (M5IOE1 PWM4) are driven from userspace */
+				write-only;
+				format = "r5g6b5";
+				width-mm = <43>;
+				height-mm = <23>;
+
+				panel-timing {
+					hactive = <320>;
+					vactive = <170>;
+					hback-porch = <0>;
+					vback-porch = <35>;	/* 170-line window sits 35 rows into the 240-row RAM */
+					clock-frequency = <1968000>;	/* ~30 fps; only used for the mode's refresh rate */
+					hfront-porch = <0>;
+					hsync-len = <0>;
+					vfront-porch = <0>;
+					vsync-len = <0>;
+				};
+			};
+		};
+	};
+
+	/* CS0 belongs to the LCD now; spidev0.1 (CS1, GPIO7) stays for the EXT header */
+	fragment@3 {
+		target = <&spidev0>;
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	/* The power slide switch (GPIO6, low = off) is deliberately NOT a gpio-keys device:
+	 * gpio-keys reports input id 0001:0001 like the TCA8418, so keyd could grab it.
+	 * vibed watches the line with gpiomon instead. */
+};

@@ -2,20 +2,20 @@
 # getty for tty1, the Cardputer's own screen. It logs the device's user (uid 1000) in without a
 # password, so the device boots straight into the vibe launcher (/etc/profile.d/vibe.sh opens
 # it). There is a normal login prompt instead when Settings > System > "Log in automatically"
-# is off (/var/lib/czero/autologin.off), or while no usable account exists yet.
+# is off (/var/lib/vibe/autologin.off), or while no usable account exists yet.
 # getty@tty1.service.d/vibe-autologin.conf starts it as: vibe-getty <tty> <TERM>
 tty=$1
 term=$2
 entry=$(getent passwd 1000) || entry=
 user=${entry%%:*}
 shell=${entry##*:}
-if [ -n "$user" ] && [ ! -e /var/lib/czero/autologin.off ]; then
+if [ -n "$user" ] && [ ! -e /var/lib/vibe/autologin.off ]; then
     case "$shell" in
         "" | */nologin | */false) ;;
         *) exec /sbin/agetty --autologin "$user" --noreset --noclear "$tty" "$term" ;;
     esac
 fi
-# A login prompt must be seen: if the boot banner (czero.splash) still covers the screen, wipe
+# A login prompt must be seen: if the boot banner (vibe.splash) still covers the screen, wipe
 # the boot text off this console and bring it to the front. (The launcher does that itself
 # once its first screen is drawn.)
 if [ "$(cat /sys/class/tty/tty0/active 2>/dev/null)" = tty8 ]; then

@@ -10,11 +10,11 @@ device, which keyd doesn't take. It then checks that:
   * its volume and brightness keys change the volume and the backlight, as Fn+D and Fn+I do
     (brightness is skipped when the backlight is off, as with the console on HDMI only)
   * a Shift held on one side and tapped on the other doesn't leave a shift layer active
-  * the media-key device's volume keys work, through czerod
+  * the media-key device's volume keys work, through vibed
   * hold Tab locks: `keyd listen` shows +locked, and then no key of it comes out at all
     (Right Shift, F13, Esc, Volume Up, a mouse button), holding Esc doesn't go Home, and the
     media-key device's volume keys do nothing
-  * hold Tab again unlocks, and hold Esc runs Home (czero-home in the journal)
+  * hold Tab again unlocks, and hold Esc runs Home (vibe-home in the journal)
 
 Volume and brightness are put back exactly (the raw mixer values, the live backlight and the
 saved settings file, byte for byte), after each phase and at the end, even if the test is cut
@@ -31,15 +31,15 @@ looks for on keyd's side: keyd sends every Shift out as Left Shift, so Right Shi
 """
 import errno, fcntl, os, select, signal, struct, subprocess, sys, threading, time
 
-sys.path.insert(0, "/opt/czero/lib")
-from czero import audio, board  # noqa: E402
+sys.path.insert(0, "/opt/vibe/lib")
+from vibe import audio, board  # noqa: E402
 
 EV_SYN, EV_KEY = 0, 1
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_DEV_CREATE, UI_DEV_DESTROY = 0x40045564, 0x40045565, 0x5501, 0x5502
 EVIOCGRAB = 0x40044590
 EVENT = struct.Struct("<qqHHi")
-NAME = "czero-extkbd-test"
-MEDIA_NAME = "czero-media-test"
+NAME = "vibe-extkbd-test"
+MEDIA_NAME = "vibe-media-test"
 KEY = {"esc": 1, "tab": 15, "leftshift": 42, "rightshift": 54, "mute": 113, "volumedown": 114,
        "volumeup": 115, "playpause": 164, "f13": 183, "brightnessdown": 224, "brightnessup": 225,
        "leftmouse": 272}
@@ -78,7 +78,7 @@ results = []
 try:
     # only media keys, like a "Consumer Control" device: keyd must not count it as a keyboard
     mfd = make_device(MEDIA_NAME, 0xc0df, [KEY[k] for k in ("mute", "volumedown", "volumeup", "playpause")])
-    T_MEDIA = time.monotonic()   # czerod rescans every 5 s: give it time to open the device
+    T_MEDIA = time.monotonic()   # vibed rescans every 5 s: give it time to open the device
 
     layers = []
     listen = subprocess.Popen(["keyd", "listen"], stdout=subprocess.PIPE, text=True)
@@ -181,7 +181,7 @@ try:
             f_.write(state_bytes)
         os.chown(tmp, state_stat.st_uid, state_stat.st_gid)
         os.chmod(tmp, state_stat.st_mode & 0o7777)
-        os.replace(tmp, path)       # czerod reads it often: never let it see half a file
+        os.replace(tmp, path)       # vibed reads it often: never let it see half a file
 
     def volume_key():
         return "volumedown" if audio.get_volume() >= 95 else "volumeup"
@@ -211,7 +211,7 @@ try:
         return seen
 
     def journal_home(since):
-        out = subprocess.run(["journalctl", "-t", "czero-home", "--since", since, "-o", "cat", "--no-pager"],
+        out = subprocess.run(["journalctl", "-t", "vibe-home", "--since", since, "-o", "cat", "--no-pager"],
                              capture_output=True, text=True).stdout
         return out.strip()
 
@@ -251,7 +251,7 @@ try:
         check("Shift doesn't stick", since_step.count("+shift") == since_step.count("-shift"),
               " ".join(since_step) or "no layer lines")
 
-        time.sleep(max(0, T_MEDIA + 6 - time.monotonic()))   # czerod's rescan has opened it by now
+        time.sleep(max(0, T_MEDIA + 6 - time.monotonic()))   # vibed's rescan has opened it by now
         key = volume_key()
         v0 = audio.get_volume()
         tap(key, f=mfd)
@@ -259,7 +259,7 @@ try:
         while time.monotonic() < end and v1 == v0:
             time.sleep(0.1)
             v1 = audio.get_volume()
-        check(f"media-key device: {key} changes the volume (czerod)", v1 != v0, f"{v0} -> {v1}, put back")
+        check(f"media-key device: {key} changes the volume (vibed)", v1 != v0, f"{v0} -> {v1}, put back")
         restore()
 
         n = len(layers)
@@ -297,7 +297,7 @@ try:
         hold("esc")
         time.sleep(2)
         msg = journal_home(since)
-        check("hold Esc runs Home", bool(msg), msg or "no czero-home line")
+        check("hold Esc runs Home", bool(msg), msg or "no vibe-home line")
     finally:
         for code in KEY.values():       # let go of anything a signal left pressed (Tab too)
             ev(code, 0)

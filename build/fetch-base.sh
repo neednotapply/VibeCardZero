@@ -3,7 +3,7 @@
 # Usage: fetch-base.sh [cache_dir]   -> prints the path of the verified .img.xz
 set -euo pipefail
 
-CACHE="${1:-/root/czero-build/cache}"
+CACHE="${1:-/root/vibe-build/cache}"
 mkdir -p "$CACHE"
 cd "$CACHE"
 

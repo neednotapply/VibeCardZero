@@ -1,8 +1,8 @@
 # VibeCardZero: notes for coding agents
 
-VibeCardZero builds **czero-os**, a custom OS image for the M5Stack CardputerZero (Raspberry Pi CM0,
-BCM2837/RP3A0, 512 MB RAM). README.md has the user-facing docs; this file holds the project rules
-and the context behind them.
+This repository builds **VibeCardZero**, a custom OS for the M5Stack CardputerZero (Raspberry Pi
+CM0, BCM2837/RP3A0, 512 MB RAM), as an image or as a one-line install on Raspberry Pi OS Lite.
+README.md has the user-facing docs; this file holds the project rules and the context behind them.
 
 ## Goals and rules
 
@@ -14,21 +14,21 @@ and the context behind them.
   launcher and no graphical UI. Settings live in TUI apps.
   - tty1 logs in by itself: `getty@tty1.service.d/vibe-autologin.conf` runs
     `/usr/local/sbin/vibe-getty`. Settings > System turns that off via
-    `/var/lib/czero/autologin.off`.
+    `/var/lib/vibe/autologin.off`.
   - `/etc/profile.d/vibe.sh` opens `vibe` at the first prompt on tty1, once `~/.profile` has run.
   - **A boot banner hides the boot text** (the owner asked for it on 2026-11-22, with their
     tartan picture, `art/splash-source.webp`, and then asked for it much earlier). It lives on
     tty8: while tty8 is in front, the kernel and systemd messages on tty1 stay unseen.
-    - Stage 1, the initramfs, about 4 s into boot (`scripts/local-bottom/czero-splash`). The
+    - Stage 1, the initramfs, about 4 s into boot (`scripts/local-bottom/vibe-splash`). The
       real system only loads the LCD driver about 17 s in, so the initramfs carries it, its
-      firmware and the banner as raw RGB565 (`hooks/czero-splash`). Right after the root
+      firmware and the banner as raw RGB565 (`hooks/vibe-splash`). Right after the root
       filesystem is mounted, it brings tty8 to the front and sets up the M5IOE1 as
       `board.init` does. Then it loads the driver, draws, unblanks, and turns the backlight on
       at the saved brightness. `board.init` later leaves a running backlight alone, so there is
-      no flicker. `dmesg | grep czero-splash` shows each step.
-    - Stage 2, `czero-splash.service` (`czero.splash`), once systemd starts units, about 11 s
+      no flicker. `dmesg | grep vibe-splash` shows each step.
+    - Stage 2, `vibe-splash.service` (`vibe.splash`), once systemd starts units, about 11 s
       in. Systemd's generators take 4 s, most of it cloud-init's. The service puts tty8 in
-      graphics mode, so fbcon draws nothing, and redraws `/usr/share/czero/splash.png` on tty1's
+      graphics mode, so fbcon draws nothing, and redraws `/usr/share/vibe/splash.png` on tty1's
       framebuffer whenever that changes or gets drawn over.
     - A framebuffer must be unblanked once drawn. fbcon would normally switch the panel on, but
       not in graphics mode. The first version left the LCD dark until the launcher, which made
@@ -53,12 +53,12 @@ and the context behind them.
     app (or in Claude) never takes the launcher down with it.
   - The keys carry hold legends, and the owner asked for them to be honoured (2026-11-20).
     Both use keyd `timeout(..., 700, ...)`, so a tap of Esc or Tab is sent on release.
-    - **Hold Esc = Home.** keyd runs `czero-ctl home` (`czero.home`, which logs to the
-      journal as `czero-home`). It acts only on the foreground job of tty1, not on jobs
+    - **Hold Esc = Home.** keyd runs `vibe-ctl home` (`vibe.home`, which logs to the
+      journal as `vibe-home`). It acts only on the foreground job of tty1, not on jobs
       suspended with Ctrl+Z.
     - Home from the launcher ends the open app: SIGTERM, deepest processes first, and
-      SIGKILL after 1.5 s. `czero.apps` turns SIGTERM into SystemExit, so curses cleans up
-      and the log gets its end line. The launcher reads `/run/czero/home` and doesn't report
+      SIGKILL after 1.5 s. `vibe.apps` turns SIGTERM into SystemExit, so curses cleans up
+      and the log gets its end line. The launcher reads `/run/vibe/home` and doesn't report
       the app as crashed.
     - Home from the shell ends its command, then interrupts the prompt. The shell's
       `__vibe_home` (profile.d) then opens the launcher.
@@ -66,14 +66,14 @@ and the context behind them.
       (setsid, like YouTube Music's mpv) are left to the app's own `finally`, then to the
       launcher's cleanup. That way YouTube Music can quit mpv and save its queue first.
     - **Hold Tab = Lock.** keyd toggles a `[locked]` layer that maps every key keyd knows to
-      `noop`, on every keyboard (the list is `/etc/keyd/czero-locked`, from `keyd list-keys`).
-      czerod sees `+locked` / `-locked` in `keyd listen`, then turns the backlight off (HDMI
+      `noop`, on every keyboard (the list is `/etc/keyd/vibe-locked`, from `keyd list-keys`).
+      vibed sees `+locked` / `-locked` in `keyd listen`, then turns the backlight off (HDMI
       to sleep) and back on.
-    - A new `keyd listen` connection replays the active layers, so czerod stays in sync
+    - A new `keyd listen` connection replays the active layers, so vibed stays in sync
       after a restart. keyd's key name is `leftcontrol`, not `leftctrl`.
     - **keyd takes every keyboard** (`[ids] *`, the IR receiver excluded first), since 2026-11-28:
       the owner wants Hold Esc and Hold Tab usable from any keyboard. External keyboards'
-      volume and brightness keys run the same `czero-ctl` commands as Fn. All keyboards share one
+      volume and brightness keys run the same `vibe-ctl` commands as Fn. All keyboards share one
       keyd state: one Lock, shared key LEDs, and their left Shift is a one-shot too. Right Shift
       has a layer of its own (`rshift`): on keyd's default `shift` layer, Left Shift pressed while
       it was held was the double tap, and caps lock stuck on. Apps that
@@ -83,7 +83,7 @@ and the context behind them.
       keyboard and media-key device (the screen goes dark for 2 s of it).
     - keyd only takes what it counts as keyboards: the digits and Q-Y, or a Brightness Up key.
       A keyboard's media keys often come from a separate device ("Consumer Control") that it
-      leaves alone. czerod reads every input device, so it handles the volume and brightness
+      leaves alone. vibed reads every input device, so it handles the volume and brightness
       keys of those (not while locked). It never sees them twice: keyd grabs the devices it
       takes and swallows the keys it binds. Power and sleep keys on such a device still reach
       logind, locked or not.
@@ -108,28 +108,54 @@ and the context behind them.
   `/lib/modules/<ver>/extra`. That is what M5's image does, and it is why its `apt upgrade` breaks.
 - **Apps use only Python 3 stdlib and curses**, with one file per app. App metadata is module
   constants: `TITLE`, `DESCRIPTION`, `ROOT`, `HIDDEN`. The shared kit lives in
-  `rootfs/opt/czero/lib/czero/` (tui, board, m5ioe1, battery, imu, audio, console, mirror, theme,
+  `rootfs/opt/vibe/lib/vibe/` (tui, board, m5ioe1, battery, imu, audio, console, mirror, theme,
   apps, launcher, share, log).
-- **Every app keeps its own log** (`czero/log.py`): `~/.local/share/czero/logs/<app>.log`. The
+- **Every app keeps its own log** (`vibe/log.py`): `~/.local/share/vibe/logs/<app>.log`. The
   owner asked for this on 2026-11-17: bugs get fixed on the device by asking Claude, and copying
   text off the small screen is hard.
-  - `tui.run` starts the log. `vibe` runs apps through `python3 -m czero.apps APP.py`, so syntax
+  - `tui.run` starts the log. `vibe` runs apps through `python3 -m vibe.apps APP.py`, so syntax
     and import errors are logged too.
   - It records runs, crashes, `ui.guard` errors, warning dialogs shown inside an `except` (with
     the traceback), failed menu values, the screen and recent steps, and stderr.
   - Existing apps get all this with no edits. Keep it working when you change `tui`, `apps` or
     the launcher. Never log typed text: it may be a password.
-- **The `vibe` command is the launcher.** `/usr/local/bin/vibe` only wraps `czero/launcher.py`.
-  It was called `czero` until 2026-11-17. The OS, the kit, the paths and `czero-ctl` /
-  `czero-preview` keep the czero name.
-- **App packs (`czero/share.py`) must keep working on a stock M5 image.** A pack is a `.pyz`
+- **Everything is named vibe / VibeCardZero.** The owner asked for it on 2026-11-29: the OS is
+  VibeCardZero, and the kit (`vibe`), paths (`/opt/vibe`, `~/.local/share/vibe`,
+  `/var/lib/vibe`), commands (`vibe`, `vibe-ctl`, `vibe-preview`, `vibed`), units, overlays and
+  images all say vibe. Never bring a czero name back for something new.
+  - Until then everything was czero / czero-os; only the launcher had been renamed, from
+    `czero` to `vibe`, on 2026-11-17. `/usr/local/bin/vibe` only wraps `vibe/launcher.py`.
+  - **Old names keep working,** because devices and apps from before exist (the owner's own,
+    with apps that live only on it):
+    - `rootfs/opt/vibe/lib/czero/` is a shim: `import czero` and `czero.tui` give the very same
+      module objects as `vibe` and `vibe.tui`.
+    - `/opt/czero`, `czero-ctl` and `czero-preview` are links to the new ones, and udev still
+      makes `/dev/input/czero-keyboard`.
+    - App packs and Wi-Fi bundles made with the old names are still accepted.
+  - **`vibe-migrate`** (`/usr/local/sbin`) moves an old system across: old units off and gone,
+    old copies of renamed configs removed, `/var/lib/czero`, `/etc/czero`, `/var/log/czero` and
+    each user's `~/.local/share/czero` moved, with links left at the old paths, and each user's
+    Claude Code project folder renamed with it. The old `/opt/czero` is moved to
+    `/var/backups/czero-opt-*`, and apps that only existed there go to `/opt/vibe/apps`.
+    `install.sh` and `push-to-device.sh` run it.
+  - It leaves the boot path alone (old overlays, `czero-lcd.bin`, the czero-audio DKMS module),
+    since the old config.txt still uses them. `install.sh` switches the config.txt block and
+    removes them after. So the first update of an old device must be a run of `install.sh`;
+    `push-to-device.sh` says so.
+  - Some old strings must never change: the xfinitywifi profile's UUID comes from
+    `"czero-os:xfinitywifi"` (a new one would orphan the saved profile), and the owner's sudoers
+    file is still `010_czero-nopasswd`.
+- **App packs (`vibe/share.py`) must keep working on a stock M5 image.** A pack is a `.pyz`
   zipapp holding the apps, `pack.json` and a copy of the kit. Run as `python3 pack.pyz` on a
-  device without `/opt/czero/lib`, it installs the kit to `~/.local/share/czero/lib` (plus a
-  `czero.pth` in the user site-packages) and a `~/.local/bin/vibe` wrapper.
+  device without `/opt/vibe/lib`, it installs the kit to `~/.local/share/vibe/lib` (plus a
+  `vibe.pth` in the user site-packages) and a `~/.local/bin/vibe` wrapper.
   - So the kit must run on older Python too: M5's image may have 3.11, so no 3.12+ syntax.
-  - **Bump `czero.__version__` whenever the kit changes.** A pack only replaces an older kit.
+  - **Bump `vibe.__version__` whenever the kit changes.** A pack only replaces an older kit.
+  - New packs also carry the czero shim, as `compat/czero/__init__.py`: under `czero/` an old kit
+    importing the pack would take it for its own kit and overwrite itself. The shim's
+    `__version__` stays at 2026.11.29.2 or above, so old packs never write the old kit over it.
   - The owner wants Share apps in Settings, not on the launcher's main screen (2026-11-17).
-    Settings runs as root, so its Share apps item runs `python3 -m czero.share` as
+    Settings runs as root, so its Share apps item runs `python3 -m vibe.share` as
     `$SUDO_USER`. The launcher shows Share apps only when there is no Settings app, as on M5's OS.
 - The owner delegates technical choices when the goal is clear: decide, then explain the decision.
 
@@ -143,20 +169,37 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
 
 | Script | What it does |
 |---|---|
-| `build/build-image.sh` | Full build. Downloads Pi OS Lite, upgrades it in a qemu chroot, installs packages, runs DKMS, compiles overlays, and writes `out/czero-os-<date>.img.xz` plus `.sha256`. The work dir is `/root/czero-build` inside WSL. |
-| `build/refresh-image.sh [img]` | Fast path. Re-copies only the czero files into the newest image. Use it after changes to `rootfs/`, `hw/overlays`, `hw/display` or `hw/dkms`. |
-| `build/verify-image.sh [img.xz]` | Offline checks that run without booting. Must print `ALL CHECKS PASSED`. Add a check whenever you add a piece. |
+| `install.sh` | Every step that turns stock Pi OS Lite into VibeCardZero: packages, Tailscale, rootfs, overlays, firmware, DKMS, initramfs, config.txt/cmdline.txt, units. People run it on a live Pi (the README's one-liner); `build-image.sh` runs it in its chroot with `--image`. |
+| `build/build-image.sh` | Full build. Downloads Pi OS Lite, mounts it, runs `install.sh --image` in a qemu chroot, and writes `out/vibecardzero-<date>.img.xz` plus `.sha256`. The work dir is `/root/vibe-build` inside WSL. |
+| `build/refresh-image.sh [img]` | Fast path. Re-copies only the vibe files into the newest image. Use it after changes to `rootfs/`, `hw/overlays`, `hw/display` or `hw/dkms`. |
+| `build/verify-image.sh [img.xz \| dir]` | Offline checks that run without booting. Must print `ALL CHECKS PASSED`. Add a check whenever you add a piece. A directory is an already-mounted root, such as a live install tested in a chroot. |
 | `tools/tui-smoke-test.py` | Drives a TUI app in a 53x14 pty with scripted keys. |
 
+**One-line install (`install.sh`, 2026-11-29):** the owner wants anyone with a freshly flashed Pi
+OS Lite and working Wi-Fi to end up with the same system as theirs.
+- New setup steps go in `install.sh`, never in `build-image.sh`, so a live install and the image
+  can't drift apart. `refresh-image.sh` and `push-to-device.sh` still keep their own copies of
+  the file modes; keep those in step.
+- A live install keeps the user, hostname, Wi-Fi and SSH from Imager, and writes
+  `firstboot.done` so the wizard doesn't repeat them. It never purges kernels (one is running),
+  and leaves tailscaled on if it already was.
+- It detaches into a transient `vibe-install` unit (log in `/var/log/vibe-install.log`):
+  the full upgrade can restart NetworkManager, and a `curl | bash` killed mid-dpkg would leave a
+  broken system.
+- The piped one-liner downloads `main` from GitHub, so it only sees what has been pushed.
+- Re-running it is the update path. It replaces the config.txt block between its two markers
+  (`hw/boot/config-vibe.txt`), so block changes reach updated devices too, and rebuilds the
+  DKMS driver from the new sources.
+
 **Claude on the device (the VibeOS layer):**
-- Claude Code installs per user into `~/.local/bin/claude`. `/opt/czero/apps/claude.py` installs
-  it on first use and opens it in `~/.local/share/czero/apps`.
+- Claude Code installs per user into `~/.local/bin/claude`. `/opt/vibe/apps/claude.py` installs
+  it on first use and opens it in `~/.local/share/vibe/apps`.
 - `rootfs/etc/claude-code/` holds what every on-device session knows:
   - `CLAUDE.md`: the device, its limits and the rules.
-  - `.claude/skills/czero-app/SKILL.md`: the app template, the tui and hardware API, the test loop.
+  - `.claude/skills/vibe-app/SKILL.md`: the app template, the tui and hardware API, the test loop.
   - `managed-settings.json`: allow-list, autoupdater off.
-- **Keep these in sync** when you change `czero.tui`, `czero.board` or `czero.audio` APIs.
-- `czero-preview <app> <keys>` (headless `tui`, triggered by `CZERO_KEYS`) is how an agent sees
+- **Keep these in sync** when you change `vibe.tui`, `vibe.board` or `vibe.audio` APIs.
+- `vibe-preview <app> <keys>` (headless `tui`, triggered by `VIBE_KEYS`) is how an agent sees
   app screens. ROOT apps need `--root`, which managed settings make an "ask".
 - Measured on the device (2.1.326):
   - About 155 MB RSS at startup and about 5 s to first draw. A logged-in interactive session
@@ -171,7 +214,7 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
   about 770 lines) from a plain request. It lives only on the device, in the user's apps folder.
 
 **Dev loop on a running device:** `tools/push-to-device.sh` (from Git Bash) copies `rootfs/` to the
-Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't need to rebuild the image.
+Cardputer over SSH and reloads systemd, udev, sysctl, keyd and vibed. You don't need to rebuild the image.
 - The SSH host alias is `cardputer` (user `neednotapply`, key `~/.ssh/cardputer_ed25519`). It goes
   over Tailscale, so it reaches the device at home or away (set up 2026-11-23, when the owner was
   away with it and SD-card copies were the only other way in).
@@ -192,9 +235,12 @@ Cardputer over SSH and reloads systemd, udev, sysctl, keyd and czerod. You don't
 
 Gotchas:
 - Files must stay LF. `.gitattributes` enforces this, and the build refuses CRLF.
+- `verify-image.sh` needs `lsinitramfs` (initramfs-tools-core) in WSL. The initramfs starts with
+  an uncompressed cpio of already-compressed modules (the LCD driver) ahead of the zstd one,
+  and plain `zstd -dc` can't read that, so the banner check always failed without it.
 - Windows Python's SSL store is broken. Run network tools such as `tools/fetch-bmi270-config.py` in WSL.
 - Debian's keyd binary is `keyd.rvaiya`, with a symlink at `/usr/local/bin/keyd`. It has no `check` command.
-- Themes (`czero.theme`) are RGB. On the LCD console, `tui` loads them into the 16-colour palette
+- Themes (`vibe.theme`) are RGB. On the LCD console, `tui` loads them into the 16-colour palette
   (`ESC ] P`, with bright slots copied so bold text keeps its colour) and resets it (`ESC ] R`)
   on exit and before `ui.shell` commands. Over SSH, the nearest xterm-256 colours are used.
   The 8 stock console colours couldn't do muted themes, and bold black showed as dark grey,
@@ -204,15 +250,15 @@ Gotchas:
 
 | Part | Bus/pin | Driven by |
 |---|---|---|
-| ST7789V3 LCD 320x170 | SPI0 CS0, DC GPIO25, row offset 35, MADCTL 0xA0 | `panel-mipi-dbi` + `/lib/firmware/czero-lcd.bin` (from `hw/display/czero-lcd.txt`) |
-| TCA8418 keyboard | I2C1 0x34, IRQ GPIO27 | `tca8418_keypad`. Sym=F23 and Fn=F24, made into layers by keyd (`rootfs/etc/keyd/czero.conf`) |
+| ST7789V3 LCD 320x170 | SPI0 CS0, DC GPIO25, row offset 35, MADCTL 0xA0 | `panel-mipi-dbi` + `/lib/firmware/vibe-lcd.bin` (from `hw/display/vibe-lcd.txt`) |
+| TCA8418 keyboard | I2C1 0x34, IRQ GPIO27 | `tca8418_keypad`. Sym=F23 and Fn=F24, made into layers by keyd (`rootfs/etc/keyd/vibe.conf`) |
 | RX8130 RTC | I2C1 0x32 | `rtc-ds1307` |
-| ES8389 codec + AW8737A amp | I2C1 0x10, I2S; amp enable GPIO24, headphone detect GPIO17 | `everest,es8389` (mclk from BCLK) + `simple-audio-amplifier` via DKMS (`hw/dkms/czero-audio`) |
-| M5IOE1 I/O expander (PY32) | I2C1 0x4F | `czero.m5ioe1` (userspace) |
-| BQ27220 fuel gauge | I2C1 0x55 | `czero.battery`. M5's 1750 mAh profile is RAM-only, and czerod re-applies it |
-| BMI270 IMU + BMM150 mag | I2C1 0x68, mag on the aux bus | `czero.imu` with Bosch's 8 KB config blob |
-| Power slide switch | GPIO6, low = off | czerod via `gpiomon`. Not gpio-keys, which would share input id 0001:0001 with the keyboard |
-| Grove mux | GPIO4, low = UART (GPIO14/15), high = I2C | `czero.board` |
+| ES8389 codec + AW8737A amp | I2C1 0x10, I2S; amp enable GPIO24, headphone detect GPIO17 | `everest,es8389` (mclk from BCLK) + `simple-audio-amplifier` via DKMS (`hw/dkms/vibe-audio`) |
+| M5IOE1 I/O expander (PY32) | I2C1 0x4F | `vibe.m5ioe1` (userspace) |
+| BQ27220 fuel gauge | I2C1 0x55 | `vibe.battery`. M5's 1750 mAh profile is RAM-only, and vibed re-applies it |
+| BMI270 IMU + BMM150 mag | I2C1 0x68, mag on the aux bus | `vibe.imu` with Bosch's 8 KB config blob |
+| Power slide switch | GPIO6, low = off | vibed via `gpiomon`. Not gpio-keys, which would share input id 0001:0001 with the keyboard |
+| Grove mux | GPIO4, low = UART (GPIO14/15), high = I2C | `vibe.board` |
 | IR rx / tx | GPIO13 / GPIO12 | stock `gpio-ir` / `gpio-ir-tx` overlays. Use `/dev/ir-rx` and `/dev/ir-tx` (udev names); the lirc numbers follow probe order |
 | Camera | CSI | stock `imx219` overlay |
 
@@ -253,10 +299,10 @@ Working on hardware:
   - `route_mic` copies the left ADC to the right one, so recordings have the mic on both channels.
 - headphone output (checked by ear by the owner).
 - HDMI (2026-11-17, a 1360x768 monitor, 16-bit `vc4drmfb`). Settings > Display > Show screen on
-  offers three modes (`czero.console`), all checked by the owner:
+  offers three modes (`vibe.console`), all checked by the owner:
   - built-in LCD: HDMI is cleared and goes into DPMS standby;
   - HDMI: the LCD is cleared and its backlight stays off;
-  - both (mirror): `czero-mirror.service` copies the LCD onto HDMI at 4x, centred. A full
+  - both (mirror): `vibe-mirror.service` copies the LCD onto HDMI at 4x, centred. A full
     redraw takes about 45 ms, and it averages about 1% of one core.
 
   Always clear the screen the console leaves: an unmapped framebuffer keeps its last frame,
@@ -266,7 +312,7 @@ Working on hardware:
 
   Hot-plug, as the owner wants it: an unplug never changes the saved mode. With no monitor the
   console is on the LCD, so the device is never blind, and a replug restores the saved mode.
-  vc4 only notices a cable change at its ~10 s connector poll, which felt broken. So czerod
+  vc4 only notices a cable change at its ~10 s connector poll, which felt broken. So vibed
   watches the hot-plug pin (GPIO28 HDMI_HPD_N, read through /dev/gpiomem) and writes `detect` to
   the connector's status when the pin changes. The udev HOTPLUG rule then re-applies the mode,
   about 1 s after the cable moves.
@@ -279,7 +325,7 @@ Fixed after the first boot:
   - vc4 removes fb0 when it loads, about 16 s into boot, and fbcon then drops every console
     to its dummy driver. A framebuffer that registers later doesn't take them back.
   - If the udev console move runs after that, the `con2fbmap` tool can't help: it only opens
-    /dev/fb0. `czero.console` now does the ioctls on the target framebuffer and binds fbcon
+    /dev/fb0. `vibe.console` now does the ioctls on the target framebuffer and binds fbcon
     again (`/sys/class/vtconsole/*/bind`).
   - A rebind resets the console font, so it also restarts console-setup. udev re-applies on
     framebuffer removal too.
@@ -287,7 +333,7 @@ Fixed after the first boot:
   - Moving the selection went from 0.4–0.75 s to 2 ms.
   - Settings pages read state files instead of running `timedatectl`, `hwclock` or `raspi-config`.
 - `keyd reload` segfaults keyd 2.5.0. Always use `systemctl restart keyd`.
-- Key LEDs now blink while a layer is locked by a double tap, as on M5's OS. czerod counts the
+- Key LEDs now blink while a layer is locked by a double tap, as on M5's OS. vibed counts the
   stacked `+layer` / `-layer` lines from `keyd listen`. Check with `tools/key-layer-test.py`, a
   simulated keyboard that needs no one at the device.
 - keyd used to grab the IR receiver as well, because `gpio_ir_recv` reports the same input id,
@@ -297,7 +343,7 @@ Fixed after the first boot:
 
 Networking (2026-11-18):
 - The owner wants the device online wherever possible: it's what the VibeOS needs.
-- `czero.wifi` covers saved networks, imports, preferences and the `Roamer` that czerod
+- `vibe.wifi` covers saved networks, imports, preferences and the `Roamer` that vibed
   runs. NetworkManager never leaves a working connection for a better one, so the Roamer
   does that.
 - New networks are written as keyfiles (0600) and loaded with `nmcli connection load`, so
@@ -318,13 +364,13 @@ Networking (2026-11-18):
 - The owner's phone is a Pixel 6a (Android 17), on ADB over Wi-Fi.
 - Xfinity: the owner's phone signs in to the open `xfinitywifi` page, and Xfinity
   remembers a device by its MAC. So the fallback profile pins
-  `cloned-mac-address=permanent`, and `czero.portal` fills in the page.
+  `cloned-mac-address=permanent`, and `vibe.portal` fills in the page.
   - The password goes only over verified HTTPS to xfinity.com / comcast.net / comcast.com.
   - A CAPTCHA is never answered.
   - A rejected password stops sign-ins until the ID or password is changed, so the
     account isn't locked.
   - The real portal's pages are unknown: the engine is generic (sign-in link, two-step
-    ID then password, auto-submit pass-along forms) and logs each step to czerod's
+    ID then password, auto-submit pass-along forms) and logs each step to vibed's
     journal, so the first real hotspot visit may need a fix from that log.
   - The secure `XFINITY` SSID (802.1X) is skipped: reports say it's 5 GHz only, and the
     CM0 radio is 2.4 GHz only (checked with `iw list`: channels 1-11, 12-14 off for the

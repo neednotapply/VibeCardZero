@@ -14,7 +14,6 @@ apps work: ask it for an app in plain words, and it shows up in the launcher.
 - [Using it](#using-it)
 - [Writing and sharing apps](#writing-and-sharing-apps)
 - [Hardware support](#hardware-support)
-- [Building the image](#building-the-image)
 - [Development](#development)
 - [Repository layout](#repository-layout)
 - [Credits](#credits)
@@ -37,8 +36,6 @@ IMU and camera code is there for the full model, but it hasn't been tested on on
   than voltage × current, for reasons not yet known.
 
 ## Getting started
-
-There are two ways onto a CardputerZero. Both end with the same system.
 
 ### Install on Raspberry Pi OS Lite (one line)
 
@@ -68,14 +65,6 @@ It keeps your user, Wi-Fi, SSH and hostname, so the first-boot wizard is skipped
   kernel: flash stock Pi OS Lite instead.
 - It backs up `config.txt` and `cmdline.txt` in `/boot/firmware` as `*.pre-vibe` before it
   changes them.
-
-### Flash a VibeCardZero image
-
-1. **Get an image.** There are no prebuilt releases yet, so [build one](#building-the-image). It
-   comes out as `out/vibecardzero-<date>.img.xz`.
-2. **Flash it** to an SD card with Raspberry Pi Imager → *Use custom*.
-3. **Boot.** A setup wizard on the LCD sets up a user account, the hostname, the Wi-Fi country,
-   the time zone, a Wi-Fi network and SSH, skipping what is already set. Then the launcher opens.
 
 ### Reach it from your PC
 
@@ -255,51 +244,6 @@ and device-tree overlays, DKMS for the rest, and userspace Python where no drive
 | IMU (BMI270 + BMM150) | Python over I2C (`vibe.imu`), Bosch config blob | no kernel code |
 | Power switch, key LEDs, headphone jack, screen timeout, HDMI hot-plug, Wi-Fi roaming | `vibed` daemon | no kernel code |
 
-## Building the image
-
-You need a Debian or Ubuntu host. WSL with Debian works.
-
-1. Install the build tools:
-
-   ```bash
-   sudo apt install qemu-user-static binfmt-support parted dosfstools e2fsprogs fdisk xz-utils \
-                    device-tree-compiler python3 curl rsync initramfs-tools-core zstd
-   ```
-
-2. Optional: copy `build/config.env.example` to `build/config.env` to preset the hostname, Wi-Fi
-   country or time zone.
-
-3. Build:
-
-   ```bash
-   sudo build/build-image.sh
-   ```
-
-   The script downloads the official Pi OS Lite image (cached and checksum-verified) and runs
-   `install.sh --image` on it in a qemu chroot: the same steps as the one-line install, so it
-   upgrades Pi OS, installs keyd, DKMS, Tailscale and the rest, and compiles the overlays and the
-   audio driver. It writes `out/vibecardzero-<date>.img.xz` plus a `.sha256`. Its work directory
-   is `/root/vibe-build`.
-
-4. Check the result offline, without booting it. It must end with `ALL CHECKS PASSED`:
-
-   ```bash
-   sudo build/verify-image.sh
-   ```
-
-   It also takes a mounted root filesystem instead of an image, to check a live install.
-
-**Faster rebuilds:** after changing only `rootfs/`, `hw/overlays`, `hw/display` or `hw/dkms`,
-`sudo build/refresh-image.sh` copies the vibe files into the newest image in `out/` and writes a
-new one. It never runs apt, so new packages still need a full build.
-
-**On Windows**, run the scripts in WSL from Git Bash rather than PowerShell, which mangles
-`$(...)` in `wsl.exe` command lines:
-
-```bash
-MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build/build-image.sh
-```
-
 ## Development
 
 - **Setup steps live in `install.sh`.** People run it on a live Pi, and the image build runs it
@@ -309,7 +253,8 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
   Git Bash or any Linux shell) copies `rootfs/` over SSH, then reloads systemd, udev, sysctl,
   keyd and vibed, and rebuilds the initramfs when the boot banner changed. The default host is
   `cardputer` from `~/.ssh/config`. It needs passwordless sudo on the device. Overlays, panel
-  firmware and DKMS sources still need `refresh-image.sh`, or a manual install and a reboot.
+  firmware and the audio driver's sources aren't pushed: copy the checkout to the device and run
+  `sudo bash install.sh` there, which installs them and reboots.
 - **Tests:**
   - `python3 tools/tui-smoke-test.py .` drives the UI kit in a 53×14 pseudo-terminal (Linux or
     WSL) and fails on any traceback.
@@ -323,6 +268,35 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build
   keep the kernel stock, never drop a peripheral, apps use only the Python standard library, the
   kit must still run on Python 3.11, and `vibe.__version__` goes up whenever the kit changes.
   Files stay LF.
+
+### Building an image
+
+Installing VibeCardZero doesn't need an image: the one-line install ends with the same system.
+An image is for a card that's ready at first boot, with no install to wait for, or for a
+release. Its first boot opens a setup wizard on the LCD for the user account, hostname, Wi-Fi
+country, time zone, Wi-Fi and SSH.
+
+On a Debian or Ubuntu host (WSL with Debian works):
+
+```bash
+sudo apt install qemu-user-static binfmt-support parted dosfstools e2fsprogs fdisk xz-utils \
+                 device-tree-compiler python3 curl rsync initramfs-tools-core zstd
+sudo build/build-image.sh     # writes out/vibecardzero-<date>.img.xz and a .sha256
+sudo build/verify-image.sh    # offline checks, no boot needed; must end with ALL CHECKS PASSED
+```
+
+- `build-image.sh` downloads Pi OS Lite (cached and checksum-verified) and runs
+  `install.sh --image` on it in a qemu chroot. Its work directory is `/root/vibe-build`.
+  `build/config.env` (copied from `config.env.example`) presets the hostname, Wi-Fi country and
+  time zone.
+- `verify-image.sh` also takes a mounted root filesystem instead of an image, to check a live
+  install.
+- After changes to only `rootfs/`, `hw/overlays`, `hw/display` or `hw/dkms`,
+  `build/refresh-image.sh` copies them into the newest image in `out/`, which is much faster. It
+  never runs apt, so new packages need a full build.
+- On Windows, run the scripts in WSL from Git Bash, not PowerShell, which mangles `$(...)` in
+  `wsl.exe` command lines:
+  `MSYS_NO_PATHCONV=1 wsl.exe -d Debian -u root -- bash /mnt/c/<path-to-repo>/build/build-image.sh`
 
 ## Repository layout
 

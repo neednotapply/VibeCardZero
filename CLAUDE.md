@@ -231,7 +231,8 @@ Cardputer over SSH and reloads systemd, udev, sysctl, keyd and vibed. You don't 
   - scp works over it too.
   - The owner renamed the device from `cardputer` to `vibecard` on 2026-11-17.
 - The owner chose passwordless sudo on the device: `/etc/sudoers.d/010_czero-nopasswd`.
-- Overlays, panel firmware and DKMS sources still need `refresh-image.sh`, or a manual install plus a reboot.
+- Overlays, panel firmware and DKMS sources aren't pushed. On a device, copy the checkout over
+  and run `sudo bash install.sh` there (it reboots); for an image, `refresh-image.sh`.
 
 Gotchas:
 - Files must stay LF. `.gitattributes` enforces this, and the build refuses CRLF.

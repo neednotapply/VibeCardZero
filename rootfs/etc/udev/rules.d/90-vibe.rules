@@ -19,3 +19,8 @@ SUBSYSTEM=="lirc", DRIVERS=="gpio_ir_recv", SYMLINK+="ir-rx"
 # HDMI or mirrored).
 ACTION=="add|remove", SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", RUN+="/usr/local/bin/vibe-ctl console apply"
 ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", RUN+="/usr/local/bin/vibe-ctl console apply"
+
+# USB devices through usbfs for the user: the Android Auto app talks to the phone (and switches it
+# to accessory mode) with plain file access to /dev/bus/usb. Hubs are left alone. Covers the phone
+# before and after its switch. Users are in plugdev (firstboot.py, Pi OS's first user).
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{bDeviceClass}!="09", GROUP="plugdev", MODE="0664"

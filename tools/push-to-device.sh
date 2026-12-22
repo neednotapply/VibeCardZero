@@ -48,6 +48,7 @@ tar --owner=0 --group=0 --mode='u=rw,go=r' -cf - "${FILES[@]}" | ssh "$HOST" '
   sudo systemctl try-restart vibe-bt-audio.service
   sudo udevadm control --reload
   sudo udevadm trigger --subsystem-match=lirc   # re-apply rules to devices that never re-plug
+  sudo udevadm trigger --action=change --subsystem-match=usb --property-match=DEVTYPE=usb_device   # the usbfs rule reaches a phone already plugged in
   sudo sysctl -q --system
   sudo systemctl restart keyd   # not "keyd reload": keyd 2.5.0 segfaults on it
   sudo nmcli general reload conf 2>/dev/null || true   # NetworkManager/conf.d changes

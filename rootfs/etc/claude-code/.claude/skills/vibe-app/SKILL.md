@@ -128,7 +128,7 @@ bar; `ui.choose` and `ui.pager` do the same. Drawing your own list? Call
 **Custom screens** (games, live views, drawings) use a loop:
 ```python
 while True:
-    ui.frame("Title", "Esc: back")        # clears; draws the top bar (title, battery, clock) and bottom bar
+    ui.frame("Title", "Esc: back")        # clears; draws the top bar (title, network, battery, clock) and bottom bar
     h, w = ui.size                         # 14, 53; usable rows are 1..h-2
     ui.put(2, 1, "text", ui.VAL)           # attrs: ui.VAL ui.SEL ui.WARN ui.GOOD ui.BAR, curses.A_BOLD
     ui.scr.refresh()
@@ -170,6 +170,10 @@ while True:
 - **Battery:** for display use `status.read().get("battery")`, a dict that vibed refreshes every
   30 s: `percent`, `status`, `voltage_mv`, `current_ma`, `time_to_empty_min`...
   `battery.read()` reads the gauge directly, which is slower.
+- **Network:** `status.network()` gives the connection in use (from the default route), cheap and
+  with no subprocess: `{"iface": "wlan0", "kind": "wifi", "internet": True}`, or `None` when
+  offline. `kind` is `wifi`, `eth`, `usb`, `bt`, `cell` or `vpn`. `internet` is False when joined
+  but there is no internet (or a sign-in page), None when unknown.
 - **IMU:** `from vibe.imu import IMU`; `with IMU() as imu: if imu.present(): imu.start(); imu.read()`.
   It returns `accel_ms2`, `gyro_rads` and `mag_ut`. **It is absent on the Lite model.** Always
   check `present()` and show a message if it's missing.

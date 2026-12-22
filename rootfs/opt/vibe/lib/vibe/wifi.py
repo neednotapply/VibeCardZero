@@ -42,8 +42,8 @@ SECURITY_NAMES = {"open": "open", "psk": "WPA2", "wpa-psk": "WPA2", "sae": "WPA3
 
 
 # nmcli -----------------------------------------------------------------------------
-def _nm(*args, timeout=30):
-    r = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+def _nm(*args, timeout=30, env=None):
+    r = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout, env=env)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip().replace("Error: ", "") or f"nmcli exit {r.returncode}")
     return r.stdout.strip()
@@ -156,7 +156,8 @@ def device_state():
 def connectivity():
     """NetworkManager's view of the internet: full, portal (a sign-in page), limited, none."""
     try:
-        return _nm("networking", "connectivity", timeout=10)
+        # nmcli translates the word; the C locale keeps it the same in every language
+        return _nm("networking", "connectivity", timeout=10, env=dict(os.environ, LC_ALL="C"))
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         return "unknown"
 

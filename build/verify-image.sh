@@ -54,6 +54,7 @@ check "hold Esc = home, hold Tab = lock" "grep -q 'vibe-ctl home' $MNT/etc/keyd/
 check "lists: no numbers, scroll marks"  "grep -q scroll_marks $MNT/opt/vibe/lib/vibe/tui.py && ! grep -q '1-9:quick' $MNT/opt/vibe/lib/vibe/launcher.py"
 check "one app at a time"             "grep -q become_subreaper $MNT/opt/vibe/lib/vibe/launcher.py && grep -q end_leftovers $MNT/opt/vibe/lib/vibe/launcher.py && grep -q _run_job $MNT/opt/vibe/lib/vibe/tui.py"
 check "vibe python package"          "ls $MNT/opt/vibe/lib/vibe/{tui,theme,apps,launcher,share,console,mirror,log,wifi,portal}.py && [ -f $MNT/usr/lib/python3/dist-packages/vibe.pth ]"
+check "top bar: network"              "grep -q 'def network' $MNT/opt/vibe/lib/vibe/status.py && grep -q 'status.network(' $MNT/opt/vibe/lib/vibe/tui.py && grep -q 'Connectivity is now' $MNT/usr/local/sbin/vibed"
 check "kit version set"               "grep -q '^__version__ = \"[0-9.]*\"' $MNT/opt/vibe/lib/vibe/__init__.py"
 check "vibe / vibe-ctl / vibed exec" "[ -x $MNT/usr/local/bin/vibe ] && [ -x $MNT/usr/local/bin/vibe-ctl ] && [ -x $MNT/usr/local/sbin/vibed ]"
 check "no old czero launcher"        "[ ! -e $MNT/usr/local/bin/czero ]"

@@ -318,11 +318,35 @@ class UI:
         if right:
             self.put(y, w - len(right), right, self.BAR)
 
+    def _net_label(self, snap):
+        """'wifi', 'eth', ... ('wifi?' when there is no internet), or 'offline'. Cached for 1 s."""
+        now = time.monotonic()
+        cached = getattr(self, "_net_cache", None)
+        if cached and now - cached[0] < 1.0:
+            return cached[1]
+        from . import status
+        net = status.network(snap)
+        if net is None:
+            label = "offline"
+        else:
+            label = net["kind"] + ("?" if net["internet"] is False else "")
+        self._net_cache = (now, label)
+        return label
+
     def status_text(self):
         parts = []
+        snap = {}
         try:
             from . import status
-            bat = (status.read() or {}).get("battery") or {}
+            snap = status.read() or {}
+        except Exception:
+            pass
+        try:
+            parts.append(self._net_label(snap))
+        except Exception:
+            pass
+        try:
+            bat = snap.get("battery") or {}
             if bat:
                 mark = "+" if bat.get("status") in ("charging", "full") else ""
                 parts.append(f"{bat.get('percent', '?')}%{mark}")

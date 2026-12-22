@@ -15,7 +15,8 @@
   * hdmi          watch the HDMI hot-plug pin, so a cable change is acted on in about a
                   second instead of at vc4's ~10 s poll (vibe.console.watch_hotplug)
   * wifi          stay on the most preferred saved network in range, fall back to
-                  xfinitywifi and sign in to it (vibe.wifi.Roamer, vibe.portal)
+                  xfinitywifi and sign in to it (vibe.wifi.Roamer, vibe.portal); also
+                  publishes NetworkManager's internet check for the top bar
 Status for UIs goes to /run/vibe/status.json (vibe.status.read()).
 """
 import os
@@ -32,7 +33,8 @@ sys.path.insert(0, "/opt/vibe/lib")
 from vibe import board, console, status  # noqa: E402
 
 LOG_LOCK = threading.Lock()
-STATE = {"battery": None, "layers": [], "locked": [], "headphones": None, "screen_locked": False}
+STATE = {"battery": None, "layers": [], "locked": [], "headphones": None, "screen_locked": False,
+         "connectivity": None}
 STATE_LOCK = threading.Lock()
 SCREEN_LOCKED = threading.Event()   # hold Tab: keys ignored (by keyd) and the screen off
 WOKE = threading.Event()            # the lock ended: screen_timeout restarts its idle timer
@@ -44,13 +46,12 @@ def log(msg):
 
 
 def publish(**changes):
-    with STATE_LOCK:
+    with STATE_LOCK:        # written under the lock, so an older snapshot never lands last
         STATE.update(changes)
-        snapshot = dict(STATE)
-    try:
-        status.write(snapshot)
-    except OSError as e:
-        log(f"status write failed: {e}")
+        try:
+            status.write(STATE)
+        except OSError as e:
+            log(f"status write failed: {e}")
 
 
 def forever(name, fn, delay=5):
@@ -401,11 +402,19 @@ def wifi_manager():
     wake = threading.Event()
 
     def watch():
+        env = dict(os.environ, LC_ALL="C")      # nmcli translates its messages
         p = subprocess.Popen(["nmcli", "monitor"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             text=True)
-        for _ in p.stdout:          # "wlan0: disconnected", "Connectivity is now 'portal'", ...
-            wake.set()
-        p.wait()
+                             text=True, env=env)
+        try:
+            publish(connectivity=wifi.connectivity())
+            for line in p.stdout:       # "wlan0: disconnected", "Connectivity is now 'portal'", ...
+                m = re.search(r"Connectivity is now '(\w+)'", line)
+                if m:
+                    publish(connectivity=m.group(1))
+                wake.set()
+        finally:
+            p.kill()
+            p.wait()
 
     forever("wifi-watch", watch, delay=30)
     roamer = wifi.Roamer(log, sign_in=portal.XfinitySigner(log))

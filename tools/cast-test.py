@@ -654,7 +654,7 @@ def test_dlna(base, ip):
 def test_youtube(base, ip, rec):
     print("YouTube (YouTube's servers)")
     screen_id = rec.settings().get("screen_id")
-    check("the receiver got a screen id from YouTube", bool(screen_id))
+    check("the receiver got a screen id from YouTube, with its secret", bool(screen_id) and bool(rec.settings().get("screen_secret")))
     if not screen_id:
         return None
     # --- the phone launches the app over DIAL, with a fresh pairing code
@@ -890,7 +890,10 @@ class ListHandler(logging.Handler):
         self.records = []
 
     def emit(self, record):
-        self.records.append((record.getMessage(), record.exc_info is not None))
+        text = record.getMessage()
+        if record.exc_info:
+            text += "\n" + logging.Formatter().formatException(record.exc_info)
+        self.records.append((text, record.exc_info is not None))
 
     def text(self):
         return "\n".join(m for m, _ in self.records)
@@ -1203,13 +1206,15 @@ def test_mpv_path(tmp):
     cast = mod.Cast(null=False, port=0)
     yt = cast.youtube
     real_http = mod.yt_http
-    saved = "SAVEDSCREENID0123456789"
+    saved, saved_secret = "SAVEDSCREENID0123456789", "SAVEDSECRET0123456789"
+    fresh, fresh_secret = "NEWSCREENID_abcdefghij", "NEWSECRET0123456789abcdef"
+    made = json.dumps({"screenId": fresh, "screenIdSecret": fresh_secret}).encode()
     good = json.dumps({"screens": [{"loungeToken": "tok-0123456789", "refreshIntervalMs": "1123200000"}]}).encode()
 
     def scripted(token_answers):
         def fake(method, url, data=None, timeout=20):
             if "generate_screen_id" in url:
-                return 200, b"NEWSCREENID_abcdefghij"
+                return 200, made
             ans = token_answers.pop(0)
             if isinstance(ans, Exception):
                 raise ans
@@ -1228,7 +1233,7 @@ def test_mpv_path(tmp):
                 ("a 401 from a portal", [(401, b"")], True),
                 ("a 403 (a bot block)", [(403, b"")], True),
                 ("a 429", [(429, b"")], True)):
-            cast.settings["screen_id"] = saved
+            cast.settings.update(screen_id=saved, screen_secret=saved_secret)
             mod.yt_http = scripted(answers)
             try:
                 yt._screen()
@@ -1236,20 +1241,191 @@ def test_mpv_path(tmp):
             except Exception as e:
                 outcome = type(e).__name__
             now = cast.settings_get("screen_id")
+            pair = (now, cast.settings_get("screen_secret"))
+            check(f"{label}: the id and its secret stay together", pair in ((saved, saved_secret), (fresh, fresh_secret)), now)
             if keeps:
                 check(f"{label}: the saved screen id is kept and the error goes up (retry later)",
                       now == saved and outcome != "ok", f"{outcome} {now}")
             else:
                 check(f"{label}: YouTube doesn't know the screen, so a new one is made",
-                      now == "NEWSCREENID_abcdefghij" and outcome == "ok", f"{outcome} {now}")
+                      now == fresh and outcome == "ok", f"{outcome} {now}")
     finally:
         mod.yt_http = real_http
+
+    # --- the screen id's secret (YouTube wants it since December 2026)
+    print("YouTube: the screen id's secret (scripted answers)")
+    reset_logs()
+    refused = (403, b"<HTML><HEAD><TITLE>Invalid or missing screen id secret.</TITLE></HEAD></HTML>")
+    bound = (200, b'50\n[[0,["c","SIDSIDSID","",8]],[1,["S","GSESSION"]]]\n')
+    sent = []
+
+    def lounge(binds, make=(200, made)):
+        """YouTube with these bind answers in turn (the last one repeats)."""
+        def fake(method, url, data=None, timeout=20):
+            u = urllib.parse.urlsplit(url)
+            sent.append((u.path.rsplit("/", 1)[1], {**dict(urllib.parse.parse_qsl(u.query)), **(data or {})}))
+            what = sent[-1][0]
+            if what == "generate_screen_id":
+                return make
+            if what == "get_lounge_token_batch":
+                return 200, good
+            if what == "bind":
+                return binds.pop(0) if len(binds) > 1 else binds[0]
+            return 200, b"123 456 789 012"
+        return fake
+
+    def session():
+        """One YouTubeReceiver session up to its first poll: 'bound', or the error's name."""
+        sent.clear()
+        yt._poll = lambda: yt.stop_ev.set()
+        yt._current = mod._Sess()
+        try:
+            yt._session()
+            return "bound"
+        except Exception as e:
+            return type(e).__name__
+        finally:
+            del yt._poll
+
+    def count(what):
+        return len([1 for w, _ in sent if w == what])
+    try:
+        yt.made_id = ""
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        mod.yt_http = lounge([bound])
+        eq("a saved id with its secret binds", session(), "bound")
+        check("...and is kept", cast.settings_get("screen_id") == saved and count("generate_screen_id") == 0)
+        yt.dial_launch({"pairingCode": ["abcd-1234"]})
+        yt._post([("onStateChange", {"state": 1})])
+        yt._qs("rpc")
+        check("a session that came up is marked so", yt._current.up)
+        want = {"screenIdSecret": saved_secret, "enforce_screen_id_secret_validation": "true"}
+        eq("the pairing names the same id twice, as YouTube's TV client does",
+           [(q["screen_id"], q["screenId"]) for w, q in sent if w == "register_pairing_code"], [(saved, saved)])
+        carry = [w for w, q in sent if want.items() <= q.items()]
+        eq("the bind, the pairing and a message carry the secret", carry, ["bind", "register_pairing_code", "bind"])
+        check("...and so does the long-poll", want.items() <= dict(urllib.parse.parse_qsl(yt._qs("rpc"))).items())
+        check("the token request doesn't", not any("screenIdSecret" in q for w, q in sent if w == "get_lounge_token_batch"))
+
+        cast.settings.update(screen_id=saved, screen_secret="")
+        mod.yt_http = lounge([bound])
+        eq("an id saved without a secret (an older version's) is replaced", (session(), cast.settings_get("screen_id"),
+           cast.settings_get("screen_secret"), count("generate_screen_id")), ("bound", fresh, fresh_secret, 1))
+        for label, answer in (("a bare id without a secret", (200, b"PLAINSCREENID_abcdefghij")), ("a 503", (503, b"")),
+                              ("an id with an empty secret", (200, b'{"screenId":"NEWSCREENID_abcdefghij","screenIdSecret":""}')),
+                              ("JSON of the wrong shape", (200, b"[1]"))):
+            cast.settings.update(screen_id=saved, screen_secret="")
+            mod.yt_http = lounge([bound], make=answer)
+            eq(f"{label} for a new id: tried again later, nothing saved", (session(), cast.settings_get("screen_id"),
+               cast.settings_get("screen_secret")), ("RuntimeError", saved, ""))
+
+        yt.made_id = ""
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        mod.yt_http = lounge([refused, bound])
+        eq("a refused secret gets one new id", (session(), cast.settings_get("screen_id"), count("generate_screen_id")),
+           ("bound", fresh, 1))
+        yt.made_id = ""
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        mod.yt_http = lounge([refused])
+        eq("when the new one is refused too, that is an error", (session(), count("generate_screen_id")), ("ScreenUnknown", 1))
+        eq("...and later tries don't make another", (session(), count("generate_screen_id")), ("RuntimeError", 0))
+        yt.made_id = ""
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        no_token, made_ids = b'{"screens":[{"screenId":"x"}]}', []
+        bare = lounge([bound])
+
+        def tokenless(method, url, data=None, timeout=20):
+            if "get_lounge_token_batch" in url:
+                return 200, no_token
+            if "generate_screen_id" in url:
+                made_ids.append(1)
+            return bare(method, url, data, timeout)
+        mod.yt_http = tokenless
+        for _ in range(5):
+            session()
+        eq("no token for any id: one new id is made, not one per try", len(made_ids), 1)
+        yt.made_id = ""
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        mod.yt_http = lounge([(403, b"<html>blocked</html>")])
+        eq("another 403 keeps the id", (session(), cast.settings_get("screen_id"), count("generate_screen_id")), ("RuntimeError", saved, 0))
+
+        def waits_after(*script):
+            """What _main waits after each scripted session: (did it come up, did the user ask, the error)."""
+            waits, todo = [], list(script)
+            yt._current = mod._Sess()
+
+            def one():
+                yt._current.up, yt._current.asked, exc = todo.pop(0)
+                raise exc("scripted")
+            yt._session = one
+            yt.stop_ev.wait = lambda s: waits.append(s) or not todo
+            try:
+                yt._main()
+            finally:
+                del yt._session
+            return waits
+        dead, err = mod.SessionDead, RuntimeError
+        outage = [(False, False, err)] * 8
+        eq("offline: longer and longer waits, 120 s at most", waits_after(*outage), [2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 120.0, 120.0])
+        eq("after an outage, a session that dies soon is retried quickly, then ever slower",
+           waits_after(*outage, *[(True, False, dead)] * 9)[8:], [2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 120.0, 120.0, 120.0])
+        eq("...also when the network cut it off", waits_after(*outage, (True, False, err))[8:], [2.0])
+        eq("after an outage, a restart the user asked for takes 1 s", waits_after(*outage, (True, True, dead))[8:], [1.0])
+
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
+        yt._current = mod._Sess()
+        yt.forget()
+        eq("forget: the id and its secret are both gone, and it counts as asked for", (cast.settings_get("screen_id"),
+           cast.settings_get("screen_secret"), yt._current.asked, yt._current.dead), ("", "", True, True))
+        yt._current = mod._Sess()
+        yt.threads = [threading.current_thread()]
+        yt.renamed()
+        yt.threads = []
+        eq("a rename counts as asked for", (yt._current.asked, yt._current.dead), (True, True))
+
+        def code_loop(seconds, answer):
+            """The TV code requests made in so many (simulated) seconds."""
+            clock, real_time = [1000.0], mod.time
+            yt._current, yt.code, yt.code_at, yt.code_retry, yt.code_wanted = mod._Sess(), "", 0.0, 0.0, True
+            yt.screen_id, yt.secret = saved, saved_secret
+            yt.ready.set()
+            sent.clear()
+            fake = lounge([bound])
+            mod.yt_http = lambda *a, **k: (fake(*a, **k), answer)[1]
+
+            class Clock:
+                monotonic = staticmethod(lambda: clock[0])
+
+                def __getattr__(self, name):
+                    return getattr(real_time, name)
+
+            def tick(s):
+                clock[0] += s
+                if clock[0] > 1000 + seconds:
+                    yt.stop_ev.set()
+            ev = yt.stop_ev
+            ev.wait, mod.time = tick, Clock()
+            try:
+                yt._code_loop()
+            finally:
+                mod.time, yt.code_wanted = real_time, False
+            return [q for w, q in sent if w == "get_pairing_code"]
+        eq("a refused TV code request is tried again every 30 s", len(code_loop(95, (503, b""))), 4)
+        asked = code_loop(300, (200, b"123 456 789 012"))
+        eq("a TV code is renewed after 4.5 minutes", (len(asked), yt.code), (2, "123456789012"))
+        check("the TV code request carries the id and its secret", all({**want, "screen_id": saved, "screenId": saved}.items() <= q.items()
+              for q in asked) and bool(asked))
+        yt.code = ""
+        check("no secret in the log", not any(x in handler.text() for x in (saved_secret, fresh_secret)))
+    finally:
+        mod.yt_http = real_http
+        yt._current = mod._Sess()
 
     # --- start / stop / start: each start has its own stop Event
     print("YouTube and DLNA: restarts, eventing")
     mod.yt_http = lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("no network in this test"))
     try:
-        cast.settings["screen_id"] = saved
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
         yt.start()
         ev1, threads1 = yt._current.ev, list(yt.threads)
         time.sleep(0.3)
@@ -1276,7 +1452,7 @@ def test_mpv_path(tmp):
         raise urllib.error.URLError("offline")
     mod.yt_http = slow_first
     try:
-        cast.settings["screen_id"] = saved
+        cast.settings.update(screen_id=saved, screen_secret=saved_secret)
         yt.start()
         time.sleep(0.3)
         yt.stop(goodbye=False)
@@ -1295,7 +1471,7 @@ def test_mpv_path(tmp):
     # --- Cast.stop with slow lounge requests in flight stays well under Home's 1.5 s
     print("Cast.stop with slow lounge requests")
     stop_cast = new_cast()
-    stop_cast.settings["screen_id"] = saved
+    stop_cast.settings.update(screen_id=saved, screen_secret=saved_secret)
 
     def slow3(method, url, data=None, timeout=20):
         time.sleep(3.0)

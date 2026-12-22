@@ -23,7 +23,8 @@ TITLE = "Cast"
 #
 # Protocol sources followed (pinned commits; CLAUDE.md has the background):
 #   patrickkfkan/yt-cast-receiver @ 83d61fa (src/lib/app: YouTubeApp, Session, BindParams,
-#       RPCConnection, Message, PairingCodeRequestService)    primary reference for the Lounge API
+#       RPCConnection, Message, PairingCodeRequestService)    primary reference for the Lounge API,
+#       and its pull request 12 @ 0a06781 for the screen id secret (December 2026)
 #   aykevl/plaincast @ 7784939 (apps/youtube, server/)         second opinion; DIAL and SSDP
 #   FabioGNR/pyytlounge @ 3cb9dc3 (wrapper.py, dial.py)        the remote's side, for tools/cast-test.py
 #   hzeller/gmrender-resurrect @ 8a99c64 (src/upnp_*.c)        SCPD actions, LastChange format
@@ -93,6 +94,7 @@ DEFAULTS = {
     "dlna": True,
     "volume": 70,              # 0-100, one value for every sender
     "screen_id": "",           # the YouTube "screen" this device is; phones linked to it keep finding it
+    "screen_secret": "",       # what YouTube gave out with screen_id, to show the id is ours; never logged
     "device_id": "",           # this device's id towards YouTube
     "dial_uuid": "",           # the DIAL device
     "dlna_uuid": "",           # the MediaRenderer device
@@ -1252,6 +1254,9 @@ class Player:
 # gets this receiver's screen id and lounge token, and binds to the same "bc/bind" channel as a
 # REMOTE_CONTROL. Commands then arrive on this receiver's long-poll, and its state goes back as
 # POSTs to the same channel.
+# Since mid-December 2026 a screen id comes with a secret, and YouTube answers 403 "Invalid or
+# missing screen id secret" to a bind, register_pairing_code or get_pairing_code without it. Phones
+# never get to see it. An id from before has none and can't get one, so it is replaced.
 UA = "Mozilla/5.0 (Linux; VibeCardZero) Cast/1"
 YT_BASE = "https://www.youtube.com"
 YT_API = YT_BASE + "/api/lounge"
@@ -1334,6 +1339,8 @@ class _Sess:
         self.refresh_at = 0.0
         self.conn = None
         self.dead = False
+        self.asked = False                  # ...because the user renamed the device or unlinked the phones
+        self.up = False                     # this bind session got as far as ready
 
 
 def _sess_attr(name):
@@ -1361,7 +1368,8 @@ class YouTubeReceiver:
         self.status = "off"
         self.detail = ""
         self.remotes = {}
-        self.screen_id = ""
+        self.screen_id = self.secret = ""
+        self.made_id = ""               # the screen id made since the app started, if any
         self.outq = queue.Queue()
         self.cmdq = queue.Queue()
         self.ids, self.idx, self.cur = [], -1, ""
@@ -1371,6 +1379,7 @@ class YouTubeReceiver:
         self.fail_streak = 0
         self._adv = None                # token of the pending error auto-advance; any command cancels it
         self.code, self.code_at, self.code_wanted = "", 0.0, False
+        self.code_retry = 0.0           # after a failed TV code request, no new one before this time
         self.threads = []
         self.last_tick = 0.0
 
@@ -1388,6 +1397,8 @@ class YouTubeReceiver:
     refresh_at = _sess_attr("refresh_at")
     conn = _sess_attr("conn")
     dead = _sess_attr("dead")
+    asked = _sess_attr("asked")
+    up = _sess_attr("up")
 
     def _run_as(self, sess, fn):
         self._tl.sess = sess
@@ -1506,35 +1517,53 @@ class YouTubeReceiver:
     # the session ------------------------------------------------------------------------------
     def _main(self):
         backoff = 2.0
+        early = 0                       # sessions in a row that came up and soon died
         while not self.stop_ev.is_set():
             t0 = time.monotonic()
+            ended = False
             try:
                 self._session()
             except SessionDead as e:
                 log.info("youtube: session ended: %s", e)
                 self._set("reconnecting")
-                backoff = 1.0
+                ended = True
             except Exception as e:
                 log.warning("youtube: %s: %s", type(e).__name__, e)
                 self._set("offline", str(e)[:30])
             if self.stop_ev.is_set():
                 break
             self.ready.clear()
-            if time.monotonic() - t0 > 60:
-                backoff = 2.0
+            lived = time.monotonic() - t0
+            if ended and (self.asked or lived > 10):
+                backoff, early = 1.0, 0
+            elif lived > 60:
+                backoff, early = 2.0, 0
+            elif self.up:               # an outage before it doesn't count, dying at once every time does
+                early += 1
+                backoff = min(2.0 ** min(early, 7), 120.0)
             if self.stop_ev.wait(backoff):
                 break
             backoff = min(backoff * 2, 120.0)
 
     def _session(self):
         self._set("connecting")
-        self.dead = False
+        self.dead = self.asked = self.up = False
         self.sid = self.gsid = ""
         self._screen()
-        self._init_bind()
+        try:
+            self._init_bind()
+        except ScreenUnknown as e:
+            # Replaced once: if YouTube refuses an id it has just made, another one won't help, and
+            # each new one unlinks every phone.
+            if self.screen_id == self.made_id:
+                raise RuntimeError(f"new screen id refused too ({e})")
+            log.warning("youtube: saved screen id refused (%s): getting a new one", e)
+            self._screen(renew=True)
+            self._init_bind()
         self._live()
+        self.up = True
         self.ready.set()
-        self.code = ""
+        self.code, self.code_retry = "", 0.0
         self._set("ready")
         log.info("youtube: bound as screen %s (session %s)", short(self.screen_id), short(self.sid))
         while not self.stop_ev.is_set():
@@ -1544,35 +1573,47 @@ class YouTubeReceiver:
                 raise SessionDead("lounge token refresh")
             self._poll()
 
-    def _screen(self):
+    def _screen(self, renew=False):
         s = self.cast.settings_get
-        sid = s("screen_id")
-        if not sid:
-            sid = self._new_screen_id()
+        sid, secret = s("screen_id"), s("screen_secret")
+        if sid and not secret:
+            log.info("youtube: the saved screen id has no secret, so YouTube refuses it: getting a new one")
+        if renew or not (sid and secret):
+            sid, secret = self._new_screen_id()
         try:
             self._get_token(sid)
         except ScreenUnknown as e:
             # Only when YouTube answered that it doesn't know this screen: a timeout, a 5xx or a
             # captive portal's page must not throw the id away (that would unlink every phone).
             # Those errors go up, and the session's backoff tries again.
-            if not s("screen_id"):
-                raise
+            if sid == self.made_id:     # made just now, or refused before: see _session
+                raise RuntimeError(f"new screen id refused too ({e})")
             log.warning("youtube: saved screen id refused (%s): getting a new one", e)
-            sid = self._new_screen_id()
+            sid, secret = self._new_screen_id()
             self._get_token(sid)
         self._live()
-        self.screen_id = sid
+        self.screen_id, self.secret = sid, secret
 
     def _new_screen_id(self):
-        status, body = yt_http("GET", YT_API + "/pairing/generate_screen_id")
-        sid = body.decode("utf-8", "replace").strip()
-        if status != 200 or not re.fullmatch(r"[\w-]{10,80}", sid):
-            raise RuntimeError(f"generate_screen_id: HTTP {status}")
+        """(screen id, its secret), new from YouTube and saved. The old one stays until then."""
+        status, body = yt_http("GET", YT_API + "/pairing/generate_screen_id?enable_screen_id_secret_generation=true")
+        try:
+            d = json.loads(body)
+        except ValueError:              # without the flag it answers a bare id, which is no use any more
+            d = None
+        sid, secret = (str(d.get(k) or "") for k in ("screenId", "screenIdSecret")) if isinstance(d, dict) else ("", "")
+        if status != 200 or not re.fullmatch(r"[\w-]{10,200}", sid) or not re.fullmatch(r"[\w+/=.~-]{8,1000}", secret):
+            raise RuntimeError(f"generate_screen_id: HTTP {status}, no id with a secret")
         self._live()
-        self.cast.settings_set(screen_id=sid)
+        self.cast.settings_set(screen_id=sid, screen_secret=secret)
+        self.made_id = sid
         self.remotes.clear()
         log.info("youtube: new screen id %s", short(sid))
-        return sid
+        return sid, secret
+
+    def _proof(self):
+        """The parameters that show YouTube this screen id is ours. Binds and pairing need them."""
+        return {"screenIdSecret": self.secret, "enforce_screen_id_secret_validation": "true"}
 
     def _get_token(self, screen_id):
         status, body = yt_http("POST", YT_API + "/pairing/get_lounge_token_batch", {"screen_ids": screen_id})
@@ -1611,7 +1652,8 @@ class YouTubeReceiver:
         q = {"device": "LOUNGE_SCREEN", "id": s("device_id"), "obfuscatedGaiaId": "",
              "name": device_name(self.cast.settings_copy()), "app": "ytcr", "theme": "cl",
              "capabilities": "dsp,mic,dpa,ntb", "cst": "m", "mdxVersion": 2,
-             "loungeIdToken": self.token, "VER": 8, "v": 2, "zx": secrets.token_hex(6), "t": 1}
+             "loungeIdToken": self.token, "VER": 8, "v": 2, "zx": secrets.token_hex(6), "t": 1,
+             **self._proof()}
         if kind == "init":
             q.update(deviceInfo=json.dumps(DEVICE_INFO, separators=(",", ":")), RID=self.rid, CVER=1)
             self.rid += 1
@@ -1629,9 +1671,9 @@ class YouTubeReceiver:
         self._live()
         status, body = yt_http("POST", YT_BIND + "?" + self._qs("init"), {"count": 0})
         self._live()
-        if status == 401 or status == 403:
-            raise SessionDead(f"token refused (HTTP {status})")
-        if status != 200:
+        if status == 403 and b"screen id secret" in body:
+            raise ScreenUnknown("bind: its secret was refused")
+        if status != 200:               # 401 and 403 too: the token is new, so trying again at once won't help
             raise RuntimeError(f"bind: HTTP {status}")
         events, _ = parse_chunks(body.decode("utf-8", "replace"))
         for aid, arr in events:
@@ -2051,7 +2093,8 @@ class YouTubeReceiver:
         status, _ = yt_http("POST", YT_API + "/pairing/register_pairing_code", {
             "access_type": "permanent", "app": "ytcr", "pairing_code": code, "screen_id": self.screen_id,
             "screen_name": device_name(self.cast.settings_copy()),
-            "device_id": self.cast.settings_get("device_id")}, timeout=10)
+            "device_id": self.cast.settings_get("device_id"),
+            "screenId": self.screen_id, **self._proof()}, timeout=10)
         log.info("youtube: registered pairing code %s -> HTTP %s", short(code), status)
         return status == 200
 
@@ -2073,13 +2116,14 @@ class YouTubeReceiver:
                 break
             if not (self.code_wanted and self.ready.is_set()):
                 continue
-            if self.code and time.monotonic() - self.code_at < 270:
+            if (self.code and time.monotonic() - self.code_at < 270) or time.monotonic() < self.code_retry:
                 continue
             try:
                 status, body = yt_http("POST", YT_API + "/pairing/get_pairing_code?ctx=pair", {
                     "access_type": "permanent", "app": "ytcr", "lounge_token": self.token,
                     "screen_id": self.screen_id, "screen_name": device_name(self.cast.settings_copy()),
-                    "device_id": self.cast.settings_get("device_id")}, timeout=10)
+                    "device_id": self.cast.settings_get("device_id"),
+                    "screenId": self.screen_id, **self._proof()}, timeout=10)
                 if self.stop_ev.is_set():
                     return
                 digits = re.sub(r"\D", "", body.decode("utf-8", "replace"))
@@ -2088,10 +2132,10 @@ class YouTubeReceiver:
                     log.info("youtube: TV code %s", short(digits))
                 else:
                     log.info("youtube: TV code request: HTTP %s", status)
-                    self.code_at = time.monotonic() - 240       # try again in 30 s
+                    self.code_retry = time.monotonic() + 30
             except Exception as e:
                 log.info("youtube: TV code request failed: %s", e)
-                self.code_at = time.monotonic() - 240
+                self.code_retry = time.monotonic() + 30
 
     # other -------------------------------------------------------------------------------------
     def forget(self):
@@ -2100,14 +2144,16 @@ class YouTubeReceiver:
             self.cast.player.stop(self)
         self.tell(("loungeScreenDisconnected", {}))
         time.sleep(0.3)
-        self.cast.settings_set(screen_id="")
+        self.cast.settings_set(screen_id="", screen_secret="")
         self.remotes.clear()
         self.ids, self.idx, self.cur = [], -1, ""
         self.code = ""
+        self.asked = True
         self._kill()
 
     def renamed(self):
         if self.running():
+            self.asked = True
             self._kill()
 
 
@@ -3243,7 +3289,7 @@ class Cast:
         self.settings_set(**{key: value})
         if value == old:
             return
-        log.info("setting %s = %s", key, value if key != "screen_id" else short(value))
+        log.info("setting %s = %s", key, value if key not in ("screen_id", "screen_secret") else short(value))
         if key == "name":
             self.youtube.renamed()
             self.ssdp.refresh()

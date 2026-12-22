@@ -221,8 +221,8 @@ log (see [App logs](#app-logs)) records each step.
   find it (hotel and hotspot Wi-Fi often hide devices from each other), press **t** for a TV code
   and enter it in the YouTube app under Settings > Watch on TV > Enter TV code. A phone linked
   either way keeps finding it.
-  **Not working at the moment (December 2026):** YouTube's servers now refuse to link this kind of
-  receiver, by the cast button or by TV code. DLNA apps aren't affected.
+  YouTube changed how receivers identify themselves in December 2026, so a phone linked before then
+  has to be linked once more.
 - **Other apps:** apps that cast to DLNA smart TVs, such as Web Video Caster and BubbleUPnP, see
   the Cardputer as a TV and can send it videos, music and photos.
 - **It isn't a Chromecast.** The Cast button in most other apps, Google Photos, Chrome tabs and

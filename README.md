@@ -79,8 +79,9 @@ that name by default, and the scripts take another SSH host as an argument.
 - The Cardputer logs in on its screen by itself and opens the **vibe** launcher. It lists every
   app in `/opt/vibe/apps` and `~/.local/share/vibe/apps`.
 - A banner (a picture) covers the boot messages from about 4 s into boot until the launcher's
-  first screen is ready. The initramfs brings the LCD up early for it. Holding Esc shows the
-  console underneath at any time, which helps if boot seems stuck.
+  first screen is ready. The initramfs brings the LCD up early for it. A round
+  picture in front spins like a loading icon, so you can see the boot is still going. Holding Esc
+  shows the console underneath at any time, which helps if boot seems stuck.
 - **Ctrl+C** (or **Shell** in the menu) leaves the launcher for the command line. Type `vibe` to
   get it back. Esc, q and Backspace do nothing on the launcher's main screen.
 - `exit` logs out, and the screen logs straight back in to the launcher.
@@ -357,8 +358,12 @@ and device-tree overlays, DKMS for the rest, and userspace Python where no drive
   - `python3 tools/cast-test.py` (Linux or WSL, online) runs the Cast app's receiver without
     the screen and acts as the phone: SSDP discovery, DIAL, a DLNA session, and a YouTube cast
     through YouTube's real servers. `--no-youtube` skips the part that needs the internet.
+  - `python3 tools/splash-test.py` (Linux or WSL, needs `cc`) builds the boot animation's
+    renderer and checks its frames. `--gif OUT` (needs Pillow) writes one cycle of it.
 - **Boot banner:** `python tools/make-splash.py <picture>` (needs Pillow) crops and resizes any
-  picture into `rootfs/usr/share/vibe/splash.png`. Then push, or rebuild the image.
+  picture into `rootfs/usr/share/vibe/splash.png`, and `--emblem <picture>` makes the round one
+  that spins on it (`splash-emblem.png`). Then push, or rebuild the image. For a still banner on
+  a device: `sudo rm /usr/share/vibe/splash-emblem.png && sudo update-initramfs -u`.
 - **Rules for code changes** are in `CLAUDE.md` at the root of the repository. The main ones:
   keep the kernel stock, never drop a peripheral, apps use only the Python standard library, the
   kit must still run on Python 3.11, and `vibe.__version__` goes up whenever the kit changes.
@@ -398,7 +403,7 @@ sudo build/verify-image.sh    # offline checks, no boot needed; must end with AL
 ```
 install.sh              turn stock Pi OS Lite into VibeCardZero: the one-line install, and the
                         image build's steps
-art/                    the boot banner's source picture
+art/                    the boot banner's source pictures
 build/
   build-image.sh        full image build (runs install.sh --image in a chroot)
   refresh-image.sh      re-copy the vibe files into the newest image
@@ -417,23 +422,24 @@ rootfs/                 files copied into the image as they are
                         console, mirror, splash, status, wifi, portal, apps, launcher, home,
                         log, share
   opt/vibe/apps/        settings.py, firstboot.py, claude.py, androidauto.py, cast.py
+  opt/vibe/src/         vibe-spin.c: the boot animation's renderer, compiled on the device
   usr/local/bin/        vibe (launcher), vibe-ctl, vibe-preview
   usr/local/sbin/       vibed (hardware daemon), vibe-getty (tty1 autologin)
   etc/claude-code/      what Claude knows on the device: CLAUDE.md, vibe-app skill, settings
   etc/keyd/             keyboard layers, Home and Lock
-  etc/initramfs-tools/  the early boot banner
+  etc/initramfs-tools/  the early boot banner and animation
   etc/systemd/, etc/udev/, etc/profile.d/, ...   units, device rules, the tty1 launcher hook
-  usr/share/vibe/       the boot banner picture
+  usr/share/vibe/       the boot banner picture and emblem
   usr/lib/systemd/system-shutdown/   vibe.shutdown: outputs off at power-off
 tools/
   push-to-device.sh     copy rootfs/ onto a running device over SSH
   wifi-export.py        one-time Wi-Fi import from a Windows PC or an Android phone
   android/WifiDump.java   its phone-side helper
-  make-splash.py        make the boot banner from a picture
+  make-splash.py        make the boot banner and its emblem from pictures
   mkpanelfw.py          compile the LCD init sequence into firmware
   fetch-bmi270-config.py  extract Bosch's BMI270 config blob
   tui-smoke-test.py, key-layer-test.py, external-keyboard-test.py,
-  androidauto-test.py, cast-test.py   tests
+  androidauto-test.py, cast-test.py, splash-test.py   tests
 ```
 
 ## Credits

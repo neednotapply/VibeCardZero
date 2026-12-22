@@ -1,13 +1,25 @@
 #!/bin/sh
 # VibeCardZero: what the early boot banner needs in the initramfs (scripts/local-bottom/vibe-splash,
 # vibe.splash): the LCD driver and its init sequence, the I2C bus to the M5IOE1 (backlight),
-# and the banner as the LCD's raw RGB565 frame. Rebuilt with the initramfs on every kernel
-# update, so the modules always match the kernel.
+# the banner as the LCD's raw RGB565 frame, and vibe-spin with its data, which spins the
+# emblem. Rebuilt with the initramfs on every kernel update, so the modules always match the
+# kernel.
+# vibe-spin is compiled here too, for the initramfs and the real system alike: every way of
+# installing or updating ends in update-initramfs.
 # Nothing here may fail the initramfs build: a missing piece only means no early banner.
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case "$1" in prereqs) prereqs; exit 0 ;; esac
 . /usr/share/initramfs-tools/hook-functions
+
+spin=/usr/local/libexec/vibe-spin
+src=/opt/vibe/src/vibe-spin.c
+if mkdir -p "${spin%/*}" && cc -O2 -o "$spin.new" "$src" -lm && mv -f "$spin.new" "$spin"; then
+    :
+else                                    # an old binary might not match the new data file
+    echo "W: vibe-splash: couldn't build vibe-spin; the boot emblem stays still" >&2
+    rm -f "$spin" "$spin.new"
+fi
 
 [ -f /usr/lib/firmware/vibe-lcd.bin ] && [ -f /usr/share/vibe/splash.png ] || exit 0
 
@@ -17,4 +29,6 @@ mkdir -p "$DESTDIR/usr/share/vibe"
 PYTHONPATH=/opt/vibe/lib python3 -m vibe.splash \
     --lcd-raw "$DESTDIR/usr/share/vibe/splash-320x170.rgb565" \
     || echo "W: vibe-splash: couldn't make the banner; no early boot banner" >&2
+[ ! -x "$spin" ] || copy_exec "$spin" \
+    || echo "W: vibe-splash: vibe-spin isn't in the initramfs; no early boot animation" >&2
 exit 0

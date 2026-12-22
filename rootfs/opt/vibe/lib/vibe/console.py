@@ -128,6 +128,8 @@ def _apply(target):
         _blank(hdmi, False)
         _map(hdmi)
         if lcd:
+            from . import splash
+            splash.end_early()          # the boot animation would draw on after the clear
             _clear(lcd)
             _backlight(False)
         fb = hdmi
@@ -274,7 +276,9 @@ def _map(fb):
     try:
         if bound and _con2fb(fd, 1) == num:
             return
-        _clear(fb)          # no leftovers in the margins fbcon doesn't draw
+        from . import splash
+        if not splash.covering():       # (the boot banner is on it, or draws all of it next)
+            _clear(fb)      # no leftovers in the margins fbcon doesn't draw
         for tty in TTYS:
             _con2fb(fd, tty, num)
     finally:

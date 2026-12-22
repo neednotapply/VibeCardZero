@@ -8,7 +8,8 @@
 #      0x5A), push-pull outputs, LCD and keyboard resets released;
 #   3. the LCD driver loaded (hooks/vibe-splash put it in the initramfs), the banner written
 #      to its framebuffer and the panel switched on;
-#   4. the backlight on at the saved brightness: PWM channel 4, 20 kHz (vibe.m5ioe1).
+#   4. the backlight on at the saved brightness: PWM channel 4, 20 kHz (vibe.m5ioe1);
+#   5. vibe-spin --early left running, to spin the emblem until the service takes over.
 # vibe-splash.service takes tty8 over about 11 s in and keeps the banner up. Each step is
 # logged to the kernel log (dmesg | grep vibe-splash).
 # Whatever fails only leaves the banner out: this never stops the boot.
@@ -78,5 +79,24 @@ if [ -n "$ioe" ]; then
     say "backlight on, $pct%"
 else
     say "M5IOE1 not ready (REV isn't 0x5a): backlight left to vibe-early"
+fi
+
+# 5. the emblem --------------------------------------------------------------------------
+# It lives on in the real system (/run moves there with the pidfile) and ends by itself once
+# tty8 isn't in front or the banner is gone. /dev, /sys and /run move away soon after this
+# script, so wait until it has opened what it needs (it then fills in the pidfile): a few ms,
+# half a second at most. It never creates the file itself (see its source).
+spin=/usr/local/libexec/vibe-spin
+data=/usr/share/vibe/splash.spin
+if [ -x "$spin" ] && [ -f "$data" ]; then
+    pidfile=/run/vibe-spin.pid
+    : > "$pidfile"
+    "$spin" --early --fb "/dev/$fb" --data "$data" --pidfile "$pidfile" \
+        </dev/null >/dev/null 2>&1 &
+    n=0
+    while [ ! -s "$pidfile" ] && kill -0 $! 2>/dev/null && [ $n -lt 10 ]; do
+        sleep 0.05
+        n=$((n + 1))
+    done
 fi
 exit 0

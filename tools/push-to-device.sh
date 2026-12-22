@@ -55,7 +55,8 @@ tar --owner=0 --group=0 --mode='u=rw,go=r' -cf - "${FILES[@]}" | ssh "$HOST" '
   sudo systemctl restart vibed
   # The early boot banner lives in the initramfs: rebuild it when its pieces changed (~1 min)
   sum=$(cat /etc/initramfs-tools/hooks/vibe-splash /etc/initramfs-tools/scripts/local-bottom/vibe-splash \
-        /usr/share/vibe/splash.png /opt/vibe/lib/vibe/splash.py | sha256sum | cut -d" " -f1)
+        /usr/share/vibe/splash.png /opt/vibe/lib/vibe/splash.py \
+        /usr/share/vibe/splash-emblem.png /opt/vibe/src/vibe-spin.c | sha256sum | cut -d" " -f1)
   if [ "$sum" != "$(cat /var/lib/vibe/initramfs.sum 2>/dev/null)" ]; then
     echo "boot banner changed: rebuilding the initramfs..."
     sudo update-initramfs -u && echo "$sum" | sudo tee /var/lib/vibe/initramfs.sum >/dev/null

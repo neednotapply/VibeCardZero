@@ -19,7 +19,8 @@ Modules
     log       every app's own log: ~/.local/share/vibe/logs/<app>.log
     launcher  the vibe launcher
     home      one app at a time, and Home (holding Esc): close the app, back to the launcher
-    splash    the boot banner over the boot text, until the launcher's first screen
+    splash    the boot banner over the boot text, until the launcher's first screen, and the
+              emblem spinning on it (vibe-spin, /opt/vibe/src/vibe-spin.c)
     share     app packs: export apps to one file, import them on another device
     wifi      saved networks, a one-time import from a PC or phone, preferences, xfinitywifi
     portal    sign-in pages (captive portals): detecting them, signing in to xfinitywifi
@@ -38,4 +39,4 @@ __all__ = ["board", "m5ioe1", "battery", "imu", "audio", "console", "status", "i
 
 # Kit version, YYYY.MM.DD. App packs carry the kit to devices without VibeCardZero and only replace
 # an older copy there, so bump this whenever the kit changes.
-__version__ = "2026.11.29.2"
+__version__ = "2026.12.22.1"

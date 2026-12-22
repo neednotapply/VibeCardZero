@@ -224,6 +224,7 @@ PACKAGES=(
   util-linux-extra     # hwclock (RTC)
   alsa-utils           # amixer, aplay, arecord, speaker-test
   dkms gcc make linux-headers-rpi-v8   # builds the ES8389 codec + amp drivers per kernel
+  libc6-dev            # with gcc, builds the boot animation (vibe-spin, in the initramfs hook)
   bluez evtest tmux git
   bluez-alsa-utils libasound2-plugin-bluez   # Bluetooth headset audio (BlueALSA, vibe-bt-audio)
   device-tree-compiler # the overlays are compiled here, on the target

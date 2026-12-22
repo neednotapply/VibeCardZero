@@ -74,7 +74,12 @@ check "boot banner"                   "[ -L $MNT/etc/systemd/system/sysinit.targ
 # initramfs-tools puts already-compressed modules (the LCD driver) in an uncompressed cpio ahead of
 # the zstd one, which only lsinitramfs (initramfs-tools-core) reads
 command -v lsinitramfs >/dev/null || echo "  (lsinitramfs is missing: apt install initramfs-tools-core zstd)"
-check "early boot banner in initramfs"  "[ -x $MNT/etc/initramfs-tools/hooks/vibe-splash ] && [ -x $MNT/etc/initramfs-tools/scripts/local-bottom/vibe-splash ] && lsinitramfs $MNT/boot/firmware/initramfs8 | grep -q splash-320x170.rgb565"
+# listed once, and searched without a pipe: under pipefail, "lsinitramfs | grep -q" fails when
+# grep quits early
+INITRD=$(lsinitramfs "$B/initramfs8" 2>/dev/null)
+check "early boot banner in initramfs"  "[ -x $MNT/etc/initramfs-tools/hooks/vibe-splash ] && [ -x $MNT/etc/initramfs-tools/scripts/local-bottom/vibe-splash ] && grep -q splash-320x170.rgb565 <<<\"\$INITRD\""
+check "boot animation"                "head -c 8 $MNT/usr/share/vibe/splash-emblem.png | grep -q PNG && [ -f $MNT/opt/vibe/src/vibe-spin.c ] && [ -x $MNT/usr/local/libexec/vibe-spin ]"
+check "boot animation in initramfs"   "grep -qx 'usr/local/libexec/vibe-spin' <<<\"\$INITRD\" && grep -qx 'usr/share/vibe/splash.spin' <<<\"\$INITRD\" && grep -q vibe-spin $MNT/etc/initramfs-tools/scripts/local-bottom/vibe-splash"
 check "vibed enabled"                "[ -L $MNT/etc/systemd/system/multi-user.target.wants/vibed.service ]"
 check "firstboot enabled"             "[ -L $MNT/etc/systemd/system/multi-user.target.wants/vibe-firstboot.service ]"
 check "keyd enabled"                  "ls $MNT/etc/systemd/system/*/keyd.service"

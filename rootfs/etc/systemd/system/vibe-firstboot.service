@@ -1,6 +1,10 @@
 [Unit]
 Description=VibeCardZero first-boot setup (account, Wi-Fi, time zone) on tty1
-After=vibe-early.service keyd.service systemd-user-sessions.service NetworkManager.service cloud-init.target
+# Not After= cloud-init.target: that waits for multi-user.target, which waits for this, and systemd
+# broke the circle by not running the wizard at all. cloud-init's accounts are there anyway (they
+# come before sysinit.target). Not After= NetworkManager.service either: tty1's login is ordered
+# after this unit, so it would wait for the network on every boot, wizard or not.
+After=vibe-early.service keyd.service
 Wants=NetworkManager.service keyd.service
 Before=getty@tty1.service
 ConditionPathExists=!/var/lib/vibe/firstboot.done
@@ -10,6 +14,8 @@ Type=oneshot
 Environment=TERM=linux LANG=C.UTF-8
 # Boot status lines ("[ OK ] Started ...") would print over the wizard: pause them while it runs
 ExecStartPre=-/bin/kill -s RTMIN+21 1
+# (waits until it is up: the wizard sets up Wi-Fi)
+ExecStartPre=-/usr/bin/systemctl start NetworkManager.service
 ExecStart=/usr/bin/python3 /opt/vibe/apps/firstboot.py
 ExecStopPost=-/bin/kill -s RTMIN+20 1
 StandardInput=tty

@@ -79,7 +79,7 @@ that name by default, and the scripts take another SSH host as an argument.
 - The Cardputer logs in on its screen by itself and opens the **vibe** launcher. It lists every
   app in `/opt/vibe/apps` and `~/.local/share/vibe/apps`.
 - A banner (a picture) covers the boot messages from about 4 s into boot until the launcher's
-  first screen is ready. The initramfs brings the LCD up early for it. A round
+  first screen is ready, about 26 s in. The initramfs brings the LCD up early for it. A round
   picture in front spins like a loading icon, so you can see the boot is still going. Holding Esc
   shows the console underneath at any time, which helps if boot seems stuck.
 - **Ctrl+C** (or **Shell** in the menu) leaves the launcher for the command line. Type `vibe` to

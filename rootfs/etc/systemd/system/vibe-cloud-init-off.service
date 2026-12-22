@@ -1,0 +1,17 @@
+# cloud-init applies what Raspberry Pi Imager was told (account, Wi-Fi, SSH) on the first boot. It
+# has nothing to do after that, yet it ran on every boot and held it up for about 10 s. So after
+# a boot where it finished without errors, this turns it off, the way its documentation says to.
+# That also ends a user-data file's own bootcmd and per-boot scripts.
+# To have it run again: sudo rm /etc/cloud/cloud-init.disabled (and disable this unit to keep it).
+[Unit]
+Description=Turn cloud-init off once it has set this system up
+After=cloud-final.service
+ConditionPathExists=!/etc/cloud/cloud-init.disabled
+ConditionPathExists=/run/cloud-init/result.json
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if grep -q "errors.*[[][]]" /run/cloud-init/result.json; then echo "Its first-boot work is done (vibe-cloud-init-off.service)" > /etc/cloud/cloud-init.disabled; else echo "cloud-init reported errors: left on"; fi'
+
+[Install]
+WantedBy=cloud-init.target

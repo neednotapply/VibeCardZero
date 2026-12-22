@@ -429,8 +429,13 @@ step_units() {
   local user shell
   # bluealsa: its package enables it too, but vibe-bt-audio (Bluetooth headsets) hangs off it
   systemctl enable vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service \
-                   bluealsa.service vibe-bt-audio.service keyd.service
+                   bluealsa.service vibe-bt-audio.service keyd.service \
+                   vibe-cloud-init-off.service vibe-ssh-close.service
   systemctl mask userconfig.service
+  # Nothing for them to do on this board (no LVM, no bootloader EEPROM), at the busiest point of boot
+  systemctl disable e2scrub_reap.service rpi-eeprom-update.service || true
+  # its work is in ExecStop, so it has to be running by the reboot at the end of a live install
+  if [ "$MODE" = live ] && systemd_running; then systemctl start vibe-ssh-close.service || true; fi
   systemctl list-unit-files 'vibe*' keyd.service userconfig.service --no-pager || true
 
   if [ "$MODE" = live ]; then

@@ -41,7 +41,10 @@ tar --owner=0 --group=0 --mode='u=rw,go=r' -cf - "${FILES[@]}" | ssh "$HOST" '
   sudo systemctl daemon-reload
   # the same set install.sh enables: the boot banner, and after a move to the new names the rest too
   # (the migration took the links of the old units away)
-  sudo systemctl enable --quiet vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service
+  sudo systemctl enable --quiet vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service \
+                                vibe-cloud-init-off.service
+  sudo systemctl enable --quiet --now vibe-ssh-close.service   # its work is in ExecStop, so it has to be running
+  sudo systemctl disable --quiet e2scrub_reap.service rpi-eeprom-update.service 2>/dev/null || true
   # Bluetooth headset audio (install.sh adds its packages; enabling works without them), and its
   # router restarted if it runs, so a pushed change to it applies at once
   sudo systemctl enable --quiet vibe-bt-audio.service

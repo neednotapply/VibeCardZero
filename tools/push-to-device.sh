@@ -57,9 +57,10 @@ tar --owner=0 --group=0 --mode='u=rw,go=r' -cf - "${FILES[@]}" | ssh "$HOST" '
   sudo nmcli general reload conf 2>/dev/null || true   # NetworkManager/conf.d changes
   sudo systemctl restart vibed
   # The early boot banner lives in the initramfs: rebuild it when its pieces changed (~1 min)
-  sum=$(cat /etc/initramfs-tools/hooks/vibe-splash /etc/initramfs-tools/scripts/local-bottom/vibe-splash \
+  sum=$(sha256sum /etc/initramfs-tools/hooks/vibe-splash /etc/initramfs-tools/scripts/local-bottom/vibe-splash \
         /usr/share/vibe/splash.png /opt/vibe/lib/vibe/splash.py \
-        /usr/share/vibe/splash-emblem.png /opt/vibe/src/vibe-spin.c | sha256sum | cut -d" " -f1)
+        /usr/share/vibe/splash-emblem.png /opt/vibe/src/vibe-spin.c \
+        /etc/vibe/splash.png /etc/vibe/splash-emblem.png 2>/dev/null | sha256sum | cut -d" " -f1)
   if [ "$sum" != "$(cat /var/lib/vibe/initramfs.sum 2>/dev/null)" ]; then
     echo "boot banner changed: rebuilding the initramfs..."
     sudo update-initramfs -u && echo "$sum" | sudo tee /var/lib/vibe/initramfs.sum >/dev/null

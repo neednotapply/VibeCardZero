@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the boot banner (vibe.splash) from any picture: crop it to fill the LCD, then resize.
 
-    python tools/make-splash.py art/splash-source.webp
+    python tools/make-splash.py art/splash-source.png
     python tools/make-splash.py photo.jpg --out rootfs/usr/share/vibe/splash.png
     python tools/make-splash.py --emblem art/emblem-source.png
 

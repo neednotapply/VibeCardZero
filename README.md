@@ -29,9 +29,8 @@ IMU and camera code is there for the full model, but it hasn't been tested on on
 - **Not tested on hardware yet:** the one-line install (tested on Pi OS Lite under emulation,
   and the image build runs the same script), moving between saved Wi-Fi networks, the xfinitywifi
   sign-in, signing in to Tailscale from Settings, real external keyboards (so far only a
-  simulated one), the headset mic, the power switch, USB OTG, HDMI plugged in at boot, the IMU,
-  the camera, [Android Auto](#android-auto) with a real phone (so far only a simulated one),
-  and [Cast](#cast) with a real phone or TV (so far only a simulated phone).
+  simulated one), the headset mic, the power switch, USB OTG, HDMI plugged in at boot, the IMU
+  and the camera.
 - **Known gaps:** the SR9900A USB Ethernet chip has no Linux driver. A Logitech Unifying receiver
   needs the side USB switch in Host mode. The fuel gauge's average power reads about 10× lower
   than voltage × current, for reasons not yet known.
@@ -82,6 +81,10 @@ that name by default, and the scripts take another SSH host as an argument.
   first screen is ready, about 26 s in. The initramfs brings the LCD up early for it. A round
   picture in front spins like a loading icon, so you can see the boot is still going. Holding Esc
   shows the console underneath at any time, which helps if boot seems stuck.
+- **Your own boot picture:** put it in `/etc/vibe/splash.png` (320×170 PNG), and your own round
+  picture in `/etc/vibe/splash-emblem.png`, then run `sudo update-initramfs -u`. Updates leave them
+  alone. `tools/make-splash.py` makes both from any picture (see [Development](#development)). An
+  empty `splash-emblem.png` there gives a still banner.
 - **Ctrl+C** (or **Shell** in the menu) leaves the launcher for the command line. Type `vibe` to
   get it back. Esc, q and Backspace do nothing on the launcher's main screen.
 - `exit` logs out, and the screen logs straight back in to the launcher.
@@ -168,94 +171,6 @@ Open **Claude** from the launcher, or run `vibe claude`.
   log (see [App logs](#app-logs)), so you never copy an error off the small screen.
 - Claude Code is heavy for 512 MB: a session uses about 195 MB.
 
-### Android Auto
-
-Open **Android Auto** from the launcher, or run `vibe androidauto`. The Cardputer becomes an
-Android Auto head unit (car screen) for an Android phone, driven from the keyboard. It hasn't
-met a real phone yet, so the first sessions may need fixes; its log (see
-[App logs](#app-logs)) records each step.
-
-- Set the side USB switch to **Host** and plug the phone into the USB-A port. The app switches the
-  phone to Android Auto and shows its car screen. The first time, unlock the phone and accept
-  Android Auto's prompts on it.
-- It needs two downloads first. Its screen says which are missing, and Enter opens the menu that
-  gets them. One is **ffmpeg**, the video decoder, from apt. The other is the **head-unit
-  certificate**: the phone only talks to a head unit that presents a certificate issued for
-  Android Auto. The app uses the one every open-source head unit uses,
-  from the aasdk project at a fixed version, checked by its hash. It isn't part of this
-  repository.
-- The picture goes where the console is: the LCD, or HDMI in HDMI mode. In mirror mode the HDMI
-  copy can't keep up with video, so use HDMI mode for a big screen. On the LCD the phone's
-  800×480 picture is shrunk to 320×170. Raising **UI size (DPI)** makes the phone draw bigger
-  text.
-- Sound plays on the speaker, the headphones or a Bluetooth headset, and the phone's voice
-  assistant hears the Cardputer's mic.
-- The phone may charge from the Cardputer's battery while it's plugged in.
-
-| Key | Does |
-|---|---|
-| arrows, f/x/z/c, k/j/h/l | move |
-| Enter, Space | select |
-| Esc, q, Backspace | back |
-| Tab or `.` / `,` | rotary knob right / left |
-| a | Android Auto home |
-| m, n, p, v | media, navigation, phone, voice assistant |
-| `[` `]` `/` | previous track, next track, play/pause |
-| Ctrl+C or hold Esc | leave Android Auto |
-
-Its **Settings** (Enter on its first screen) hold UI size (DPI), night mode (automatic
-from 19:00 to 07:00, always day, or always night), driving restrictions (off by default: the
-Cardputer can't tell whether it's moving), whether sound plays on the Cardputer or the phone,
-the microphone, and the video decoder. The decoder is software by default; the hardware decoder
-hasn't been tried on this board yet.
-
-### Cast
-
-Open **Cast** from the launcher, or run `vibe cast`, and the Cardputer becomes something a phone
-can cast to. Plug it into a TV over HDMI and what you cast plays on the TV; with no TV it plays on
-the Cardputer's own screen. It hasn't met a real phone yet, so the first casts may need fixes; its
-log (see [App logs](#app-logs)) records each step.
-
-- **YouTube:** on a phone on the same Wi-Fi, tap the cast button in the YouTube app and pick the
-  Cardputer (it shows its hostname, or the name set in Cast's settings). Where the phone can't
-  find it (hotel and hotspot Wi-Fi often hide devices from each other), press **t** for a TV code
-  and enter it in the YouTube app under Settings > Watch on TV > Enter TV code. A phone linked
-  either way keeps finding it.
-  YouTube changed how receivers identify themselves in December 2026, so a phone linked before then
-  has to be linked once more.
-- **Other apps:** apps that cast to DLNA smart TVs, such as Web Video Caster and BubbleUPnP, see
-  the Cardputer as a TV and can send it videos, music and photos.
-- **It isn't a Chromecast.** The Cast button in most other apps, Google Photos, Chrome tabs and
-  screen mirroring only work with devices that hold a key from Google, which only licensed
-  devices have.
-- **Plex's own app doesn't list it.** Since its 2025 redesign, Plex's cast button only offers
-  Chromecasts and TVs that run Plex's own TV app. A Plex library still plays through DLNA:
-  turn on the server's DLNA (Plex Settings > your server > DLNA > Enable the DLNA server), then
-  in a DLNA app such as BubbleUPnP pick the server as the library and the Cardputer as the
-  player. Plex sends the original files: H.264 plays in hardware (1080p included), HEVC
-  doesn't decode fast enough.
-- It plays with **mpv** and gets YouTube streams with **yt-dlp**. The first run offers to install
-  any that are missing. When YouTube changes and videos stop starting, **Update yt-dlp** in its
-  settings gets the newest release.
-- Sound plays on the TV with the picture, or on the Cardputer (speaker, headphones or a Bluetooth
-  headset), as its settings say.
-- Between videos, the TV shows a "Ready to cast" screen with the name and any TV code.
-
-| Key | Does |
-|---|---|
-| Space | pause / resume |
-| ← / → | back / forward 10 s |
-| ↑ / ↓ | volume |
-| s | stop |
-| t | show or hide the TV code |
-| Enter | settings |
-| Esc, q, Backspace | leave (asks first while something plays) |
-
-Its **settings** hold the name phones see, where it plays (automatic: the TV whenever one is
-connected), where the sound goes, the HDMI resolution (1280×720 by default) and renderer, the
-highest YouTube quality (720p by default), YouTube and DLNA on or off, the volume, **Update
-yt-dlp**, and **Forget linked phones**, which gives it a new YouTube identity.
-
 ### Command line
 
 | Command | What it does |
@@ -267,6 +182,19 @@ yt-dlp**, and **Forget linked phones**, which gives it a new YouTube identity.
 | `vibe-preview [--root] <app> <keys…>` | Runs an app without the screen and prints each screen as text. `--root` is for apps that run as root, like Settings. |
 
 ## Writing and sharing apps
+
+### More apps
+
+The OS comes with Settings, the first-boot wizard and Claude. More apps are in
+[VibeCardZero-Apps](https://github.com/neednotapply/VibeCardZero-Apps): Android Auto, a Cast
+receiver, maps, weather, music, games, an IR remote and others. Install them on the Cardputer with:
+
+```bash
+vibe import https://github.com/neednotapply/VibeCardZero-Apps/raw/main/dist/vibe-apps.pyz
+```
+
+Android Auto and Cast used to be part of the OS. An update keeps them if you had them, as apps of
+your own.
 
 ### Writing an app
 
@@ -353,22 +281,16 @@ and device-tree overlays, DKMS for the rest, and userspace Python where no drive
     Sym/Fn/Shift layers and the key LEDs with a simulated keyboard.
   - `cat tools/external-keyboard-test.py | ssh cardputer 'sudo python3 -'` checks Home, Lock and
     the media keys from a simulated USB keyboard. The screen goes dark for 2 s of it.
-  - `python3 tools/androidauto-test.py` (Linux or WSL, needs `openssl`) runs the Android Auto app's
-    protocol engine against a simulated phone. `--real-cert` also downloads the head-unit
-    certificate and checks that it loads and completes a TLS handshake.
-  - `python3 tools/cast-test.py` (Linux or WSL, online) runs the Cast app's receiver without
-    the screen and acts as the phone: SSDP discovery, DIAL, a DLNA session, and a YouTube cast
-    through YouTube's real servers. `--no-youtube` skips the part that needs the internet.
   - `python3 tools/splash-test.py` (Linux or WSL, needs `cc`) builds the boot animation's
     renderer and checks its frames. `--gif OUT` (needs Pillow) writes one cycle of it.
 - **Boot banner:** `python tools/make-splash.py <picture>` (needs Pillow) crops and resizes any
   picture into `rootfs/usr/share/vibe/splash.png`, and `--emblem <picture>` makes the round one
-  that spins on it (`splash-emblem.png`). Then push, or rebuild the image. For a still banner on
-  a device: `sudo rm /usr/share/vibe/splash-emblem.png && sudo update-initramfs -u`.
+  that spins on it (`splash-emblem.png`). Then push, or rebuild the image. To make your own for one
+  device instead, add `--out <file>` and copy the files to `/etc/vibe` there.
 - **Rules for code changes** are in `CLAUDE.md` at the root of the repository. The main ones:
   keep the kernel stock, never drop a peripheral, apps use only the Python standard library, the
   kit must still run on Python 3.11, and `vibe.__version__` goes up whenever the kit changes.
-  Files stay LF.
+  Files stay LF, and nothing personal goes in the repository.
 
 ### Building an image
 
@@ -423,7 +345,7 @@ rootfs/                 files copied into the image as they are
   opt/vibe/lib/vibe/    the vibe kit: tui, theme, board, m5ioe1, i2c, battery, imu, audio,
                         console, mirror, splash, status, wifi, portal, apps, launcher, home,
                         log, share
-  opt/vibe/apps/        settings.py, firstboot.py, claude.py, androidauto.py, cast.py
+  opt/vibe/apps/        settings.py, firstboot.py, claude.py
   opt/vibe/src/         vibe-spin.c: the boot animation's renderer, compiled on the device
   usr/local/bin/        vibe (launcher), vibe-ctl, vibe-preview
   usr/local/sbin/       vibed (hardware daemon), vibe-getty (tty1 autologin)
@@ -440,8 +362,7 @@ tools/
   make-splash.py        make the boot banner and its emblem from pictures
   mkpanelfw.py          compile the LCD init sequence into firmware
   fetch-bmi270-config.py  extract Bosch's BMI270 config blob
-  tui-smoke-test.py, key-layer-test.py, external-keyboard-test.py,
-  androidauto-test.py, cast-test.py, splash-test.py   tests
+  tui-smoke-test.py, key-layer-test.py, external-keyboard-test.py, splash-test.py   tests
 ```
 
 ## Credits

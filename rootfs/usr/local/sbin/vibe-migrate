@@ -178,6 +178,14 @@ done
 # character outside A-Za-z0-9 turned into "-">, so the apps folder's move needs the same move there.
 proj_name() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
 
+# Apps that were part of the OS for a while (2026-12-22) and now come from the VibeCardZero-Apps
+# repo. An app pack can't install an app with the name of a system one, so everyone who uses vibe
+# gets them as apps of their own, where a pack can update them. Copied as that user, never as root:
+# the folder is theirs, so it could be a link to anywhere.
+LEFT_OS="androidauto cast"
+taken=""
+failed=""
+
 while IFS=: read -r name _ uid gid _ home _; do
   [ "$uid" -ge 1000 ] 2>/dev/null && [ "$uid" -lt 65534 ] || continue
   [ -d "$home" ] || continue
@@ -191,7 +199,36 @@ while IFS=: read -r name _ uid gid _ home _; do
   if [ -d "$share/$NEW" ] && is_real_dir "$oldp" && [ ! -e "$newp" ]; then
     mv -- "$oldp" "$newp" && say "moved $name's Claude Code sessions for the apps folder"
   fi
+  for a in $LEFT_OS; do
+    [ -f "/opt/$NEW/apps/$a.py" ] && [ -d "$share/$NEW" ] || continue
+    if [ ! -e "$share/$NEW/apps/$a.py" ]; then
+      if runuser -u "$name" -- install -D -m 755 "/opt/$NEW/apps/$a.py" "$share/$NEW/apps/$a.py"; then
+        say "moved app $a to $name's own apps"
+      else
+        say "could not give $name the app $a"
+        failed="$failed $a"
+        continue
+      fi
+    fi
+    taken="$taken $a"
+  done
 # (a here-string, not process substitution: a chroot may have no /dev/fd)
 done <<< "$(getent passwd)"
+
+for a in $LEFT_OS; do
+  f="/opt/$NEW/apps/$a.py"
+  [ -f "$f" ] || continue
+  case " $taken /$failed " in
+    *" $a "*/*" $a "*) keep=1 ;;        # someone went without
+    *" $a "*/*) keep= ;;
+    *) keep=1 ;;                        # nobody uses vibe yet
+  esac
+  if [ -z "$keep" ]; then
+    rm -f -- "$f"
+  else
+    mkdir -p /var/backups && mv -- "$f" "/var/backups/$NEW-app-$a-$STAMP.py" \
+      && say "app $a isn't part of the OS any more: kept it in /var/backups"
+  fi
+done
 
 exit 0

@@ -128,7 +128,8 @@ def exportable():
 
 
 def _helpers(path, seen=None):
-    """Names of the _helper modules in the apps folder that this file imports, and theirs."""
+    """Names of the _helper files in the apps folder that this file imports, or names in a string
+    of its own ("_frotz_run.py", to run it as a program), and theirs."""
     seen = set() if seen is None else seen
     try:
         tree = ast.parse(open(path, encoding="utf-8").read(), path)
@@ -139,6 +140,8 @@ def _helpers(path, seen=None):
             mods = [a.name.split(".")[0] for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             mods = [node.module.split(".")[0]]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith(".py"):
+            mods = [node.value[:-3]]
         else:
             continue
         for mod in mods:

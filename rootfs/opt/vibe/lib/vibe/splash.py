@@ -12,16 +12,17 @@ messages written to tty1 (the console) go unseen. They are still in the journal 
      It puts tty8 in graphics mode, so the kernel's framebuffer console draws nothing at all,
      and keeps the banner on screen until the launcher is up.
 
-The picture is /usr/share/vibe/splash.png (320x170, made by tools/make-splash.py; any 8-bit
-RGB or RGBA PNG works). It is drawn on the framebuffer tty1 is shown on: the LCD, or HDMI in
+The picture is /usr/share/vibe/splash.png (320x170, made by tools/make-splash.py; an 8-bit
+RGB or RGBA PNG of up to 480x270 works). Your own goes in /etc/vibe/splash.png, and your own emblem in
+/etc/vibe/splash-emblem.png (an empty file there means no emblem): those win, and updates of
+VibeCardZero leave them alone. The picture is drawn on the framebuffer tty1 is shown on: the LCD, or HDMI in
 Settings > Display's HDMI mode, where it is scaled up by a whole number and centred on black,
 as the mirror does. It is drawn again whenever that changes or something draws over it: the
 firmware's boot framebuffer gives way to vc4, the LCD appears, udev moves the console. A
 framebuffer is switched on (unblanked) once drawn: the console would do that, but in graphics
 mode it doesn't, and the LCD stayed dark until the launcher (2026-11-22).
 
-In front of the picture, a round emblem (/usr/share/vibe/splash-emblem.png)
-spins like a loading icon: it speeds up, whips round once, blurred, with speed lines around it,
+In front of the picture, a round emblem (/usr/share/vibe/splash-emblem.png, 166x166 RGBA) spins like a loading icon: it speeds up, whips round once, blurred, with speed lines around it,
 settles upright, rests, and again (SPIN_MS, HOLD_MS). Python can't turn that many pixels in time, so
 a small C program draws the rows the emblem covers (vibe-spin, /opt/vibe/src/vibe-spin.c,
 built by hooks/vibe-splash) and this module draws only the rows above and below. The initramfs
@@ -49,8 +50,9 @@ console reallocated while another is in front takes that one's font, not Terminu
     python3 -m vibe.splash --lcd-raw FILE      the LCD frame for the initramfs (its hook), and
                                                vibe-spin's data file, splash.spin, next to it
 
-Changing the picture or the emblem (--emblem): tools/make-splash.py on the PC, then tools/push-to-device.sh (which also
-rebuilds the initramfs) or `sudo update-initramfs -u` on the device.
+Changing the picture or the emblem (--emblem): tools/make-splash.py --out FILE on the PC, copy it
+to /etc/vibe on the device, then `sudo update-initramfs -u` there. Without --out it changes the
+ones VibeCardZero ships, which tools/push-to-device.sh or an image build install.
 """
 import contextlib
 import fcntl
@@ -64,13 +66,22 @@ import time
 import zlib
 
 VT = 8
-PICTURE = "/usr/share/vibe/splash.png"
+
+
+def _own(name):
+    """Your own picture if there is one, else the one VibeCardZero ships."""
+    own = os.path.join("/etc/vibe", name)
+    return own if os.path.exists(own) else os.path.join("/usr/share/vibe", name)
+
+
+PICTURE = _own("splash.png")
 LCD = dict(width=320, height=170, bpp=16, stride=640,           # the LCD's framebuffer
            channels=((11, 5), (5, 6), (0, 5)), origin=0)       # RGB565
 TIMEOUT = 120
 POLL = 0.2
+MAX_PIXELS = 480 * 270          # Python unpacks it: a photo-sized one would hold up the boot
 
-EMBLEM = "/usr/share/vibe/splash-emblem.png"
+EMBLEM = _own("splash-emblem.png")
 SPIN_BIN = "/usr/local/libexec/vibe-spin"               # built by hooks/vibe-splash
 SPIN_DATA = "/run/vibe-spin.dat"                        # what the service's renderer reads
 SPIN_PID = "/run/vibe-spin.pid"                         # the early renderer: "pid epoch_ms"
@@ -142,9 +153,11 @@ def load_png(path=PICTURE, alpha=False):
     width, height, depth, ctype, _, _, interlace = head
     if depth != 8 or ctype not in (2, 6) or interlace:
         raise ValueError(f"{path}: needs an 8-bit RGB or RGBA PNG, not interlaced")
+    if not 0 < width * height <= MAX_PIXELS:
+        raise ValueError(f"{path}: {width}x{height} can't be used, make it 320x170")
     bpp = 3 if ctype == 2 else 4
-    raw = zlib.decompress(b"".join(idat))
     stride = width * bpp
+    raw = zlib.decompressobj().decompress(b"".join(idat), height * (stride + 1))
     rows, prev = [], bytearray(stride)
     for y in range(height):
         at = y * (stride + 1)
@@ -185,6 +198,18 @@ def _unfilter(kind, line, prev, bpp):
         raise ValueError(f"unknown PNG row filter {kind}")
 
 
+def load_picture(path=PICTURE):
+    """load_png's picture. If your own can't be used, the one VibeCardZero ships."""
+    shipped = os.path.join("/usr/share/vibe", os.path.basename(path))
+    try:
+        return load_png(path)
+    except (OSError, ValueError, IndexError, struct.error, zlib.error) as e:
+        if path == shipped or not path.startswith("/etc/vibe/"):
+            raise
+        print(f"using the standard picture: {e}", file=sys.stderr, flush=True)
+        return load_png(shipped)
+
+
 def load_emblem(picture, path=EMBLEM):
     """The emblem as load_png's RGBA, or None if there is none (or it can't be used)."""
     try:
@@ -193,7 +218,7 @@ def load_emblem(picture, path=EMBLEM):
             raise ValueError(f"{path}: doesn't fit on the picture")
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, IndexError, zlib.error) as e:
+    except (OSError, ValueError, IndexError, struct.error, zlib.error) as e:
         print(f"no emblem: {e}", file=sys.stderr, flush=True)
         return None
     return emblem
@@ -561,7 +586,7 @@ def show(timeout=TIMEOUT, picture=PICTURE, emblem=EMBLEM):
     switches once it agrees. So tty8 is managed here and agrees to every switch: the
     handover, Home, vibe-getty. Should this process die, the kernel gives up on asking,
     puts tty8 back in text mode and switches anyway."""
-    pic = load_png(picture)
+    pic = load_picture(picture)
     keep_tty1 = os.open("/dev/tty1", os.O_RDWR | os.O_NOCTTY)
     fd = os.open(f"/dev/tty{VT}", os.O_RDWR | os.O_NOCTTY)
     screen = _Screen(pic, VT, load_emblem(pic, emblem), timeout)
@@ -669,7 +694,7 @@ def lcd_raw(path, picture=PICTURE, emblem=EMBLEM):
     """Write the LCD's whole frame (raw RGB565) for the initramfs stage to `path`, the emblem
     upright on it, and vibe-spin's data file next to it."""
     import types
-    pic = load_png(picture)
+    pic = load_picture(picture)
     over = load_emblem(pic, emblem)
     if over:
         spin_data(os.path.join(os.path.dirname(path), "splash.spin"), pic, over)

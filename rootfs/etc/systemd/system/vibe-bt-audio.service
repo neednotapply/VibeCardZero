@@ -1,0 +1,14 @@
+[Unit]
+Description=Route default audio to Bluetooth headset
+After=bluealsa.service
+BindsTo=bluealsa.service
+
+[Service]
+ExecStart=/usr/local/bin/vibe-bt-audio
+# stopped (bluealsa stopping takes this down first): "default" goes back to the built-in card
+ExecStopPost=/bin/rm -f /run/vibe/bt-audio.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=bluealsa.service

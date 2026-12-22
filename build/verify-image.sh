@@ -92,6 +92,7 @@ check "/var/lib/vibe group-writable" "[ \"\$(stat -c %a $MNT/var/lib/vibe)\" = 2
 [ "$DIRMODE" = 1 ] || check "no stale firstboot.done"       "[ ! -e $MNT/var/lib/vibe/firstboot.done ]"
 check "no policy-rc.d left"           "[ ! -e $MNT/usr/sbin/policy-rc.d ]"
 check "asound.conf card override"  "grep -q 'defaults.pcm.!card' $MNT/etc/asound.conf"
+check "bluetooth audio"               "[ -x $MNT/usr/local/bin/vibe-bt-audio ] && [ -L $MNT/etc/systemd/system/bluealsa.service.wants/vibe-bt-audio.service ] && [ -L $MNT/etc/systemd/system/bluetooth.target.wants/bluealsa.service ] && [ -f $MNT/etc/systemd/system/bluealsa.service.d/vibe.conf ] && grep -q /run/vibe/bt-audio.conf $MNT/etc/asound.conf && [ -x $MNT/usr/bin/bluealsa ] && [ -x $MNT/usr/bin/bluealsa-cli ]"
 check "console printk sysctl"         "[ -f $MNT/etc/sysctl.d/90-vibe.conf ]"
 check "claude code environment"       "[ -f $MNT/etc/claude-code/CLAUDE.md ] && [ -f $MNT/etc/claude-code/managed-settings.json ] && [ -f $MNT/etc/claude-code/.claude/skills/vibe-app/SKILL.md ]"
 check "HDMI mirror service"           "[ -f $MNT/etc/systemd/system/vibe-mirror.service ] && grep -q HOTPLUG $MNT/etc/udev/rules.d/90-vibe.rules"

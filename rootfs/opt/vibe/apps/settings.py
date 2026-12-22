@@ -331,6 +331,18 @@ def set_bt(on):
     sh(["bluetoothctl", "power", "on" if on else "off"], timeout=10)
 
 
+def bluetooth_app(ui):
+    """Scan, pair and manage devices in the Bluetooth app, run as the user (settings runs
+    under sudo). Falls back to bluetoothctl if the app isn't installed."""
+    user = os.environ.get("SUDO_USER")
+    if (os.geteuid() == 0 and user and user != "root"
+            and os.path.exists(os.path.join(user_home(), ".local/share/vibe/apps/bluetooth.py"))):
+        ui.shell(["sudo", "-u", user, "-H", "--preserve-env=TERM,LANG", "--", "vibe", "bluetooth"],
+                 pause=False)
+    else:
+        ui.shell(["bluetoothctl"], pause=False)
+
+
 def ssh_on():
     return sh(["systemctl", "is-enabled", "ssh"]) == "enabled"
 
@@ -587,7 +599,7 @@ def network_page(ui):
                 detail=lambda: "last resort" if wifi.xfinity_enabled() else "off"),
         Action("Wi-Fi country", lambda: set_wifi_country(ui), detail=wifi_country),
         Toggle("Bluetooth", bt_powered, set_bt),
-        Action("Pair Bluetooth device (bluetoothctl)", lambda: ui.shell(["bluetoothctl"], pause=False)),
+        Action("Bluetooth devices", lambda: bluetooth_app(ui)),
         Toggle("SSH server", ssh_on, set_ssh),
         Submenu("Tailscale", tailscale_page,
                 detail=lambda: tailscale_text() if os.path.exists(TAILSCALE_BIN) else "not installed"),

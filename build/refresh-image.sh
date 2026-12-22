@@ -78,7 +78,7 @@ done
 python3 "$ROOT/tools/mkpanelfw.py" "$ROOT/hw/display/vibe-lcd.txt" "$MNT/usr/lib/firmware/vibe-lcd.bin"
 install -m 644 "$ROOT"/hw/dkms/vibe-audio/* "$MNT/usr/src/vibe-audio-1.0/"
 # re-create enablement symlinks for any new units
-for unit in vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service; do
+for unit in vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service vibe-bt-audio.service; do
   systemctl --root="$MNT" enable "$unit" >/dev/null 2>&1 || true
 done
 # the early boot banner lives in the initramfs (LCD driver, picture): rebuild it in a chroot

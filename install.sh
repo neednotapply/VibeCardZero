@@ -225,6 +225,7 @@ PACKAGES=(
   alsa-utils           # amixer, aplay, arecord, speaker-test
   dkms gcc make linux-headers-rpi-v8   # builds the ES8389 codec + amp drivers per kernel
   bluez evtest tmux git
+  bluez-alsa-utils libasound2-plugin-bluez   # Bluetooth headset audio (BlueALSA, vibe-bt-audio)
   device-tree-compiler # the overlays are compiled here, on the target
   rsync curl
 )
@@ -425,7 +426,9 @@ step_settings() {
 step_units() {
   log "Services"
   local user shell
-  systemctl enable vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service keyd.service
+  # bluealsa: its package enables it too, but vibe-bt-audio (Bluetooth headsets) hangs off it
+  systemctl enable vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service \
+                   bluealsa.service vibe-bt-audio.service keyd.service
   systemctl mask userconfig.service
   systemctl list-unit-files 'vibe*' keyd.service userconfig.service --no-pager || true
 

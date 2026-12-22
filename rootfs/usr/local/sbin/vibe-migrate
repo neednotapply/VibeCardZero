@@ -76,21 +76,44 @@ move_dir() {
 
 # --- old units ---------------------------------------------------------------------------
 changed_units=0
-for u in $OLD-early $OLD-firstboot $OLD-mirror $OLD-rtc $OLD-splash ${OLD}d; do
+# Bluetooth audio was set up by hand on one device (2026-12-03) before it was in the repo.
+# Noted before its unit goes; its script goes with rm_old below, so a re-run still sees it.
+old_bt=0
+if [ -e /etc/systemd/system/$OLD-bt-audio.service ] || [ -e /usr/local/bin/$OLD-bt-audio ]; then
+  old_bt=1
+fi
+for u in $OLD-early $OLD-firstboot $OLD-mirror $OLD-rtc $OLD-splash $OLD-bt-audio ${OLD}d; do
   f="/etc/systemd/system/$u.service"
   [ -e "$f" ] || [ -L "$f" ] || continue
   systemctl disable "$u.service" >/dev/null 2>&1 || true
   if systemd_up; then
     systemctl stop "$u.service" >/dev/null 2>&1 || true
   fi
-  rm -f "$f"
+  # its links too, wherever they point, in case the disable couldn't
+  rm -f "$f" /etc/systemd/system/*.wants/"$u".service /etc/systemd/system/*.requires/"$u".service
   say "removed unit $u.service"
   changed_units=1
 done
-# links a disable didn't know about (for example a unit file that was already gone)
+# links a disable didn't know about (for example a unit file that was already gone). Only dangling
+# ones: a czero-named unit made by hand, with its file still there, is never switched off.
 for l in /etc/systemd/system/*.wants/${OLD}*.service /etc/systemd/system/*.requires/${OLD}*.service; do
-  if [ -L "$l" ]; then rm -f "$l" && say "removed link $l" && changed_units=1; fi
+  if [ -L "$l" ] && [ ! -e "$l" ]; then rm -f "$l" && say "removed link $l" && changed_units=1; fi
 done
+
+# Two more files of that hand-made Bluetooth audio, which vibe's own files now hold
+# (bluealsa.service.d/vibe.conf, 50-vibe.conf). Only on a system that had it: a later
+# `systemctl edit bluealsa` also writes an override.conf, and that one stays. Kept in /var/backups.
+if [ "$old_bt" = 1 ]; then
+  for f in /etc/systemd/system/bluealsa.service.d/override.conf:io-rt-priority \
+           /etc/NetworkManager/conf.d/wifi-powersave-off.conf:wifi.powersave; do
+    p="${f%%:*}"; pat="${f#*:}"
+    if [ -f "$p" ] && grep -q "$pat" "$p"; then
+      keep="/var/backups/$OLD-leftovers-$STAMP$(echo "$p" | tr / -)"
+      mkdir -p /var/backups && mv -- "$p" "$keep" && say "moved $p (now in vibe's own files) to $keep"
+      case "$p" in /etc/systemd/*) changed_units=1 ;; esac
+    fi
+  done
+fi
 if [ "$changed_units" = 1 ] && systemd_up; then
   systemctl daemon-reload || true
 fi
@@ -107,6 +130,7 @@ rm_old /etc/keyd/$OLD.conf /etc/keyd/$OLD-locked \
        /usr/lib/systemd/system-shutdown/$OLD.shutdown \
        /usr/local/sbin/${OLD}d \
        /usr/local/bin/$OLD \
+       /usr/local/bin/$OLD-bt-audio \
        /usr/lib/python3/dist-packages/$OLD.pth \
        /etc/claude-code/.claude/skills/$OLD-app \
        /usr/share/$OLD

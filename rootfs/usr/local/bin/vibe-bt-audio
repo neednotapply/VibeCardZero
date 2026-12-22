@@ -1,0 +1,28 @@
+#!/bin/sh
+# Routes ALSA "default" to a connected Bluetooth headset (BlueALSA),
+# back to the built-in card when none is connected.
+OUT=/run/vibe/bt-audio.conf
+update() {
+  pcms=$(bluealsa-cli -q list-pcms)
+  sink=$(echo "$pcms" | grep -m1 '/a2dpsrc/sink$')
+  [ -z "$sink" ] && sink=$(echo "$pcms" | grep -m1 -E '/(hfp|hsp)ag/sink$')
+  mkdir -p /run/vibe
+  if [ -z "$sink" ]; then rm -f "$OUT"; logger -t vibe-bt-audio "default: built-in"; return; fi
+  # the mic only from the same device: a speaker and a separate headset must not mix
+  mic=$(echo "$pcms" | grep -m1 -E "^${sink%/*/sink}/(hfp|hsp)ag/source\$")
+  dev=$(echo "$sink" | sed -n 's|.*/dev_\([0-9A-F_]*\)/.*|\1|p' | tr _ :)
+  sprof=a2dp; echo "$sink" | grep -q a2dp || sprof=sco
+  play="{ type plug slave.pcm { type bluealsa device \"$dev\" profile \"$sprof\" } }"
+  cap="{ type plug slave.pcm \"hw:CARD=CardputerZero\" }"
+  [ -n "$mic" ] && cap="{ type plug slave.pcm { type bluealsa device \"$dev\" profile \"sco\" } }"
+  cat > "$OUT.tmp" <<C
+pcm.!default { type asym playback.pcm $play capture.pcm $cap }
+C
+  mv "$OUT.tmp" "$OUT"
+  logger -t vibe-bt-audio "default: $dev play=$sprof mic=$([ -n "$mic" ] && echo bt || echo built-in)"
+}
+update
+bluealsa-cli monitor 2>/dev/null | while read -r _; do update; done
+# the monitor only ends when something went wrong (BlueALSA gone from D-Bus, or it was killed):
+# fail, so systemd starts this again instead of leaving the routing as it was
+exit 1

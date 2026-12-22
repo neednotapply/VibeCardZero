@@ -329,6 +329,7 @@ and device-tree overlays, DKMS for the rest, and userspace Python where no drive
 | HDMI | stock `vc4` driver | yes, in-kernel |
 | Camera (IMX219), IR rx/tx, USB OTG | stock Pi overlays | yes, in-kernel |
 | Audio (ES8389 + AW8737A amp + jack) | mainline codec and amp drivers, built by **DKMS** | yes, rebuilt automatically |
+| Wi-Fi and Bluetooth (CYW43439) | stock `brcmfmac`, plus a small **DKMS** module that works around a firmware bug that made WPA3 joins slow | yes, rebuilt automatically |
 | I/O expander M5IOE1 (backlight, key LEDs, 5 V rails, muxes) | Python over I2C (`vibe.m5ioe1`) | no kernel code |
 | Fuel gauge (BQ27220) | Python over I2C (`vibe.battery`), M5's cell profile | no kernel code |
 | IMU (BMI270 + BMM150) | Python over I2C (`vibe.imu`), Bosch config blob | no kernel code |
@@ -343,7 +344,7 @@ and device-tree overlays, DKMS for the rest, and userspace Python where no drive
   Git Bash or any Linux shell) copies `rootfs/` over SSH, then reloads systemd, udev, sysctl,
   keyd and vibed, and rebuilds the initramfs when the boot banner changed. The default host is
   `cardputer` from `~/.ssh/config`. It needs passwordless sudo on the device. Overlays, panel
-  firmware and the audio driver's sources aren't pushed: copy the checkout to the device and run
+  firmware and the DKMS drivers' sources aren't pushed: copy the checkout to the device and run
   `sudo bash install.sh` there, which installs them and reboots.
 - **Tests:**
   - `python3 tools/tui-smoke-test.py .` drives the UI kit in a 53×14 pseudo-terminal (Linux or
@@ -415,6 +416,7 @@ hw/
   overlays/             device-tree overlays: vibe.dts (core), vibe-audio.dts
   display/              LCD init sequence, compiled to panel-mipi-dbi firmware
   dkms/vibe-audio/      ES8389 codec and speaker amp, mainline sources built by DKMS
+  dkms/vibe-wifi/       fix for slow WPA3 joins, built by DKMS
   firmware/             Bosch BMI270 config blob (BSD-3-Clause)
   boot/                 config.txt additions
 rootfs/                 files copied into the image as they are

@@ -76,7 +76,12 @@ for dts in "$ROOT"/hw/overlays/*.dts; do
   dtc -@ -q -I dts -O dtb -o "$MNT/boot/firmware/overlays/$(basename "${dts%.dts}").dtbo" "$dts"
 done
 python3 "$ROOT/tools/mkpanelfw.py" "$ROOT/hw/display/vibe-lcd.txt" "$MNT/usr/lib/firmware/vibe-lcd.bin"
-install -m 644 "$ROOT"/hw/dkms/vibe-audio/* "$MNT/usr/src/vibe-audio-1.0/"
+for p in vibe-audio vibe-wifi; do   # sources only: a changed driver gets built by a full build
+  install -d "$MNT/usr/src/$p-1.0"
+  install -m 644 "$ROOT"/hw/dkms/$p/* "$MNT/usr/src/$p-1.0/"
+done
+[ -e "$MNT/var/lib/dkms/vibe-wifi" ] \
+  || echo "Note: this image was built without the WPA3 fix (vibe-wifi). It needs a full build/build-image.sh."
 # re-create enablement symlinks for any new units
 for unit in vibe-early.service vibe-splash.service vibed.service vibe-firstboot.service vibe-bt-audio.service \
             vibe-cloud-init-off.service vibe-ssh-close.service; do

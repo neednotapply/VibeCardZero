@@ -322,8 +322,8 @@ step_overlays() {
 }
 
 step_dkms() {
-  log "Audio driver (DKMS)"
-  local k
+  log "Audio driver and Wi-Fi fix (DKMS)"
+  local k p
   # a re-run: forget the old build so the new sources are the ones that get built. (Not
   # "dkms status | grep -q": grep quits early, dkms dies of SIGPIPE and pipefail makes it false.)
   # The same goes for the package from before the rename: it builds the same .ko files, so the two
@@ -332,21 +332,24 @@ step_dkms() {
     dkms remove czero-audio/1.0 --all || true
   fi
   rm -rf /usr/src/czero-audio-1.0
-  if [ -n "$(dkms status vibe-audio/1.0 2>/dev/null)" ]; then
-    dkms remove vibe-audio/1.0 --all || true
-  fi
-  rm -rf /usr/src/vibe-audio-1.0
-  install -d /usr/src/vibe-audio-1.0
-  install -m 644 "$SRC"/hw/dkms/vibe-audio/* /usr/src/vibe-audio-1.0/
-  dkms add vibe-audio/1.0 || true
+  for p in vibe-audio vibe-wifi; do
+    if [ -n "$(dkms status $p/1.0 2>/dev/null)" ]; then
+      dkms remove $p/1.0 --all || true
+    fi
+    rm -rf /usr/src/$p-1.0
+    install -d /usr/src/$p-1.0
+    install -m 644 "$SRC"/hw/dkms/$p/* /usr/src/$p-1.0/
+    dkms add $p/1.0 || true
+  done
   for k in $(ls /lib/modules | grep -E 'rpi-v8$' | sort -V); do
     if [ -e "/lib/modules/$k/build" ]; then
       dkms install vibe-audio/1.0 -k "$k"
+      dkms install vibe-wifi/1.0 -k "$k" || echo "  (no Wi-Fi fix for $k: WPA3 joins stay slow there)"
     else
       echo "  (no headers for $k, skipped)"
     fi
   done
-  ls /lib/modules/*/updates/dkms/ 2>/dev/null || die "audio driver was not built"
+  ls /lib/modules/*/updates/dkms/snd-soc-es8389.ko* 2>/dev/null || die "audio driver was not built"
   dkms status
 }
 
